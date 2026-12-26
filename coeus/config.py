@@ -38,6 +38,11 @@ class Settings(BaseSettings):
         return self.data_dir / "work"
 
     @property
+    def own_recordings_dir(self) -> Path:
+        """Where Coeus records cameras that have no Surveillance Station folder."""
+        return self.data_dir / "recordings"
+
+    @property
     def media_dir(self) -> Path:
         return self.data_dir / "media"
 

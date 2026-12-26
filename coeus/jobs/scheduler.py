@@ -29,6 +29,11 @@ def build_scheduler(settings: Settings) -> BackgroundScheduler:
                   coalesce=True)
     sched.add_job(tick, "interval", minutes=10, id="archive-worker", replace_existing=True,
                   max_instances=1, coalesce=True)
+    sched.add_job(archive.check_backup, CronTrigger(hour=9, minute=0,
+                                                    timezone=settings.timezone),
+                  args=[settings], id="backup-check", replace_existing=True)
+    sched.add_job(archive.clean_own_recordings, "interval", hours=1, args=[settings],
+                  id="own-recordings", replace_existing=True)
     sched.add_job(archive.cleanup_events, CronTrigger(hour=4, minute=10,
                                                       timezone=settings.timezone), args=[settings],
                   id="events-cleanup", replace_existing=True)

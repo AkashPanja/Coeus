@@ -12,7 +12,7 @@ class Backend:
         self.faces = faces
 
     def detect(self, img):
-        return [DetectedFace((10, 10, 40, 40), 0.9, np.zeros(15)) for _ in range(self.faces)]
+        return [DetectedFace((90, 90, 40, 40), 0.9, np.zeros(15)) for _ in range(self.faces)]
 
     def embed(self, img, face):
         return EMB
@@ -59,3 +59,17 @@ def test_face_mode_off():
     mon, got = monitor(faces=1, mode="off")
     feed(mon)
     assert got and got[0].event_type == "motion"
+
+
+def test_every_movement_reaches_the_automations_even_during_cooldown():
+    mon, _ = monitor(faces=0)
+    mon.cfg.cooldown_s = 3600
+    seen = []
+    mon.on_activity = lambda cam, frame, regions: seen.append(regions)
+    feed(mon)
+    mon._last_activity = -1e9
+    n = len(seen)
+    det = MotionDetector(mon.cfg.zones)
+    for v in [90] * 12 + [255] * 4:
+        mon.process_frame(det, np.full((240, 320, 3), v, np.uint8))
+    assert n and len(seen) > n and seen[0] == {"gate"}

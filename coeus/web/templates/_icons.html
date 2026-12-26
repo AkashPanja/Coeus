@@ -1,0 +1,25 @@
+{% macro mark() %}<svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx="16" cy="16" r="11.5" stroke="currentColor" stroke-width="2.6"/><circle cx="16" cy="16" r="4" fill="currentColor"/><path d="M16 1.5v29" stroke="var(--bg)" stroke-width="6"/><path d="M16 1.5v29" stroke="var(--signal)" stroke-width="2.6" stroke-linecap="round"/></svg>{% endmacro %}
+{% set paths = {
+ 'wall':'<rect x="3" y="4" width="8" height="7" rx="1.6"/><rect x="13" y="4" width="8" height="7" rx="1.6"/><rect x="3" y="13" width="8" height="7" rx="1.6"/><rect x="13" y="13" width="8" height="7" rx="1.6"/>',
+ 'events':'<path d="M4 12h3l2.5-6.5 4.5 13L16.500 12H20"/>',
+ 'backup':'<path d="M7 17.500A4.200 4.200 0 0 1 7.300 9 5.300 5.300 0 0 1 17.400 10.200 3.700 3.700 0 0 1 17 17.500"/><path d="M12 20v-7.500M9.200 15 12 12.200 14.800 15"/>',
+ 'gate':'<path d="M4 20V6M20 20V6M4 9h16M8 9v11M12 9v11M16 9v11M4 17h16"/>',
+ 'people':'<circle cx="9" cy="8.500" r="3.300"/><path d="M3 19.500c.5-3.500 2.900-5.300 6-5.300s5.500 1.800 6 5.300M15.500 5.600a3.200 3.200 0 0 1 0 5.900M17.500 14.700c2 .7 3.200 2.300 3.500 4.800"/>',
+ 'rules':'<circle cx="6" cy="6" r="2.300"/><circle cx="18" cy="18" r="2.300"/><path d="M6 8.300V13a5 5 0 0 0 5 5h4.700"/>',
+ 'cameras':'<path d="M4 7.500 16.500 4l1.700 6L5.700 13.500z"/><path d="m18 8 2.500-.7M8 13v3.500h5M4 13.500v6"/>',
+ 'settings':'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.200"/><circle cx="9" cy="17" r="2.200"/>',
+ 'users':'<circle cx="12" cy="8" r="3.600"/><path d="M5 20c.6-4 3.300-6 7-6s6.400 2 7 6"/>',
+ 'power':'<path d="M12 3.500v8M7 6.700a7.500 7.500 0 1 0 10 0"/>',
+ 'more':'<circle cx="5.500" cy="12" r="1.300"/><circle cx="12" cy="12" r="1.300"/><circle cx="18.500" cy="12" r="1.300"/>',
+ 'play':'<path d="M7.500 4.800v14.400c0 .8.900 1.300 1.600.8l10.600-7.200c.6-.4.600-1.200 0-1.600L9.100 4c-.7-.5-1.600 0-1.600.8z"/>',
+ 'pause':'<rect x="6.500" y="5" width="4" height="14" rx="1.200"/><rect x="13.500" y="5" width="4" height="14" rx="1.200"/>',
+ 'prev':'<path d="M18 6v12l-9-6zM6 6v12"/>','next':'<path d="M6 6v12l9-6zM18 6v12"/>',
+ 'back10':'<path d="M8 5 4.500 8.500 8 12"/><path d="M5 8.500h8.500a5.500 5.500 0 0 1 0 11H8"/>',
+ 'fwd10':'<path d="m16 5 3.500 3.500L16 12"/><path d="M19 8.500h-8.500a5.500 5.500 0 0 0 0 11H16"/>',
+ 'focus':'<path d="M4 9V5.500A1.500 1.500 0 0 1 5.500 4H9M15 4h3.500A1.500 1.500 0 0 1 20 5.500V9M20 15v3.500a1.500 1.500 0 0 1-1.500 1.500H15M9 20H5.500A1.500 1.500 0 0 1 4 18.500V15"/>',
+ 'sound':'<path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM15.500 9a4.200 4.200 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/>',
+ 'mute':'<path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM16 9.500l5 5M21 9.500l-5 5"/>',
+ 'photo':'<rect x="3.500" y="6.500" width="17" height="13" rx="2.500"/><circle cx="12" cy="13" r="3.400"/><path d="M9 6.500 10.200 4h3.600L15 6.500"/>',
+ 'left':'<path d="m14.500 6-6 6 6 6"/>','right':'<path d="m9.500 6 6 6-6 6"/>'
+} %}
+{% macro icon(name) %}<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">{{ paths[name]|safe }}</svg>{% endmacro %}

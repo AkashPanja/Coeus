@@ -1,0 +1,1 @@
+<nav class="subnav" aria-label="Backup">{% for href, label in [('/recordings', 'Recordings'), ('/jobs', 'Queue'), ('/youtube', 'YouTube'), ('/system', 'System')] %}<a href="{{ href }}" {% if request.url.path.startswith(href) %}class="active" aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>

@@ -15,11 +15,14 @@ from coeus import settings_store as ss
 from coeus.actions.engine import ActionEngine, ActionResult, EventContext, RuleView
 from coeus.config import Settings
 from coeus.db import session_scope
+from coeus.live import LiveManager
 from coeus.llm.providers import LLMProvider, get_provider
 from coeus.models import ActionLog, Camera, Event, FaceSample, Person, Rule
+from coeus.recorder import RecordConfig, RecorderManager
 from coeus.vision.faces import Gallery, Match, SFaceBackend
 from coeus.vision.monitor import CameraConfig, CameraMonitor, Detection, MonitorManager
 from coeus.vision.motion import ZoneSpec
+from coeus.vision.people import PersonDetector
 
 log = logging.getLogger(__name__)
 
@@ -40,14 +43,17 @@ class Runtime:
         self.tz = ZoneInfo(settings.timezone)
         self.gallery = Gallery()
         self._face_backend: SFaceBackend | None = None
+        self._person_detector: PersonDetector | None = None
         self._face_lock = threading.Lock()
         self.monitors = MonitorManager(self._make_monitor)
         self.actions = ActionEngine(
             load_rules=self._load_rules, on_fired=self._rule_fired,
             log_result=self._log_action, get_config=self._config, describe=self._describe)
         self._cfg_cache: tuple[float, dict] = (0.0, {})
-        from coeus.gate import GateController
-        self.gate = GateController(self)
+        self.recorders = RecorderManager(settings)
+        self.live = LiveManager(settings.work_dir / "live", settings.ffmpeg)
+        from coeus.automations import Automations
+        self.automations = Automations(self)
 
     # -- config ------------------------------------------------------------------
     def _config(self) -> dict:
@@ -72,6 +78,12 @@ class Runtime:
                 self._face_backend = SFaceBackend(self.settings.models_dir)
             return self._face_backend
 
+    def person_detector(self) -> PersonDetector:
+        with self._face_lock:
+            if self._person_detector is None:
+                self._person_detector = PersonDetector(self.settings.models_dir)
+            return self._person_detector
+
     def reload_gallery(self) -> None:
         with session_scope() as db:
             rows = db.execute(select(Person.id, Person.name, FaceSample.embedding)
@@ -92,12 +104,13 @@ class Runtime:
     # -- LLM ---------------------------------------------------------------------
     def llm(self) -> LLMProvider | None:
         cfg = self._config()
+        name, conf = ss.llm_choice(cfg)
         try:
-            return get_provider(cfg.get("llm.provider") or "none", cfg.get("llm.model") or "",
-                                cfg.get("llm.api_key") or "", cfg.get("llm.base_url") or "",
+            return get_provider(name, conf.get("model") or "", conf.get("api_key") or "",
+                                conf.get("base_url") or "",
                                 int(cfg.get("llm.max_calls_per_hour") or 60))
         except Exception:  # noqa: BLE001
-            log.exception("could not create LLM provider")
+            log.exception("could not create the AI provider")
             return None
 
     def _describe(self, ev: EventContext) -> str:
@@ -116,7 +129,8 @@ class Runtime:
     def _make_monitor(self, cfg: CameraConfig) -> CameraMonitor:
         return CameraMonitor(cfg, self.gallery, self.face_backend, self.handle_detection,
                              lambda: float(self._config().get("faces.threshold") or 0.363),
-                             float(self._config().get("faces.dedupe_seconds") or 60))
+                             float(self._config().get("faces.dedupe_seconds") or 60),
+                             on_activity=self.automations.on_activity)
 
     def camera_configs(self) -> list[CameraConfig]:
         out = []
@@ -128,7 +142,7 @@ class Runtime:
                 zones = [ZoneSpec(z.name, z.points or [], z.kind, z.min_motion_ratio)
                          for z in cam.zones]
                 out.append(CameraConfig(cam.id, cam.name, url, zones, cam.detect_fps,
-                                        cam.face_mode, cam.cooldown_s))
+                                        cam.face_mode, cam.cooldown_s, cam.rotate or 0))
             limit = max(1, int(ss.get(db, "live.max_cameras") or 1))
         if len(out) > limit:
             log.warning("only %d camera(s) may be watched live; ignoring %s", limit,
@@ -137,10 +151,14 @@ class Runtime:
 
     def sync_monitors(self) -> None:
         self.monitors.sync(self.camera_configs())
+        with session_scope() as db:
+            self.recorders.sync([RecordConfig(c.id, c.recording_folder, c.rtsp_url)
+                                 for c in db.scalars(select(Camera).where(
+                                     Camera.source == "coeus"))
+                                 if c.recording_folder and c.rtsp_url])
 
     # -- events ------------------------------------------------------------------
     def handle_detection(self, det: Detection) -> None:
-        self.gate.on_live_activity(det.camera.id)
         match = det.match or Match(None, "unknown", 0.0)
         event_type = det.event_type
         description = ""
@@ -219,4 +237,6 @@ class Runtime:
 
     def shutdown(self) -> None:
         self.monitors.stop_all()
+        self.recorders.stop_all()
+        self.live.stop_all()
         self.actions.pool.shutdown(wait=False, cancel_futures=True)

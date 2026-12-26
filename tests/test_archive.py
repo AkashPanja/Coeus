@@ -217,14 +217,40 @@ def test_resolution_change_starts_a_new_part(db, settings, recordings):
     assert [len(j.segments) for j in archive.plan_day(db, settings, "C", DAY)] == [1, 1]
 
 
-def test_no_internet_keeps_the_part_queued(planned, db, settings, monkeypatch):
+def make_due(db):
+    for j in jobs_of(db):
+        j.next_try_at = None
+    db.commit()
+
+
+@pytest.fixture
+def mails(monkeypatch):
+    from coeus import notify
+    sent = []
+    monkeypatch.setattr(notify, "mail_config", lambda: {"host": "mail.test", "to": "me@test"})
+    monkeypatch.setattr(notify, "send", lambda cfg, subject, body: sent.append((subject, body)))
+    return sent
+
+
+def test_three_failed_tries_then_one_email_and_still_queued(planned, db, settings, monkeypatch,
+                                                            mails):
     from google.auth.exceptions import TransportError
 
     def offline(*a, **k):
         raise TransportError("no internet")
     monkeypatch.setattr(yt, "build_service", offline)
-    archive.run_worker(settings)
-    assert [j.status for j in jobs_of(db)] == ["merged", "pending"]  # one file on disk, not two
+    for n in (1, 2, 3):
+        archive.run_worker(settings)
+        archive.run_worker(settings)  # not due yet: doesn't count as another try
+        jobs = jobs_of(db)
+        assert [j.status for j in jobs] == ["merged", "pending"]  # one file on disk, not two
+        assert jobs[0].failures == n and len(mails) == (n == 3)
+        make_due(db)
+    subject, body = mails[0]
+    assert "Front Door, 2025-05-16, part 1 of 2" in subject and "no internet" in body
+    archive.run_worker(settings)  # a fourth failure the same day: no second mail
+    assert len(mails) == 1
+    make_due(db)
     monkeypatch.setattr(yt, "build_service", lambda c, cb=None: object())
     monkeypatch.setattr(archive, "add_to_camera_playlist", lambda *a: "PL")
     monkeypatch.setattr(yt, "upload_video", lambda *a, **k: "v")
@@ -232,15 +258,47 @@ def test_no_internet_keeps_the_part_queued(planned, db, settings, monkeypatch):
     assert [j.status for j in jobs_of(db)] == ["done", "done"]
 
 
-def test_rejected_sign_in_stops_the_account_not_the_queue(planned, db, settings, monkeypatch):
+def test_dead_youtube_sign_in_mails_and_waits_for_reconnect(planned, db, settings, monkeypatch,
+                                                            mails):
     def rejected(*a, **k):
         raise yt.NotConnected("invalid_grant")
     monkeypatch.setattr(yt, "build_service", rejected)
-    archive.run_worker(settings)
-    jobs = jobs_of(db)
-    assert [j.status for j in jobs] == ["merged", "pending"]
-    assert "reconnect" in jobs[1].error
-    assert "signed “Home” out" in archive.account_unavailable(db, db.get(YouTubeAccount, 1))
+    for _ in range(3):
+        archive.run_worker(settings)
+        make_due(db)
+    assert len(mails) == 1 and "Reconnect it" in mails[0][1]
+    acct = db.get(YouTubeAccount, 1)
+    assert "signed “Home” out" in archive.account_unavailable(db, acct)
+    acct.auth_error = ""
+    archive.retry_waiting(db, acct)
+    db.commit()
+    assert jobs_of(db)[0].failures == 0
+
+
+def test_quota_wait_is_not_a_failed_try(planned, db, settings, monkeypatch, mails):
+    def full(*a, **k):
+        raise yt.QuotaExceeded("quotaExceeded")
+    monkeypatch.setattr(yt, "build_service", lambda c, cb=None: object())
+    monkeypatch.setattr(yt, "upload_video", full)
+    for _ in range(4):
+        archive.run_worker(settings)
+    assert jobs_of(db)[0].failures == 0 and mails == []
+
+
+def test_warns_before_the_nas_deletes_waiting_footage(db, settings, recordings, mails):
+    from zoneinfo import ZoneInfo
+    for d in range(10, 17):
+        make_segment(recordings, "C", datetime(2025, 5, d, 9, 0, 0))
+    one_camera(db)
+    db.add_all([ArchiveJob(camera_folder="C", day="2025-05-10", status="merged"),
+                ArchiveJob(camera_folder="C", day="2025-05-14", status="pending")])
+    db.commit()
+    now = datetime(2025, 5, 18, 9, 0, tzinfo=ZoneInfo(settings.timezone))
+    archive.check_backup(settings, now)
+    assert "2025-05-10" in mails[0][1] and "2025-05-14" not in mails[0][1]
+    assert "C recorded nothing on 2025-05-17" in mails[1][0]
+    archive.check_backup(settings, now)
+    assert len(mails) == 2
 
 
 def test_missing_merged_file_is_merged_again(planned, db, settings, monkeypatch):

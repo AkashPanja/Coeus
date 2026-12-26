@@ -112,17 +112,20 @@ def persistent_secret(path) -> str:
     return key
 
 
-def ensure_admin(db: Session, username: str, password: str) -> str | None:
-    """Create the bootstrap admin if no users exist. Returns a generated password if any."""
-    if db.scalar(select(User).limit(1)) is not None:
-        return None
-    generated = None
-    if not password:
-        password = generated = secrets.token_urlsafe(12)
+def has_users(db: Session) -> bool:
+    return db.scalar(select(User.id).limit(1)) is not None
+
+
+def ensure_admin(db: Session, username: str, password: str) -> None:
+    """Create the first admin from the environment, if a password is set there.
+
+    Without one, the first visit shows the setup page instead (see routes_setup.py).
+    """
+    if not password or has_users(db):
+        return
     db.add(User(username=username, password_hash=hash_password(password), is_admin=True,
                 session_key=new_session_key()))
     db.flush()
-    return generated
 
 
 # --- CSRF -----------------------------------------------------------------
@@ -164,7 +167,7 @@ def current_user(request: Request, db: Session = Depends(get_db, scope="function
                                                     user.session_key or "\0"):
         user = None
     if user is None:
-        if request.url.path.startswith("/api/"):
+        if request.url.path.startswith(("/api/", "/media/")):
             raise HTTPException(status_code=401, detail="Not authenticated")
         raise LoginRequired()
     return user

@@ -56,6 +56,11 @@ class Camera(Base):
     detect_fps: Mapped[float] = mapped_column(Float, default=5.0)
     face_mode: Mapped[str] = mapped_column(String(32), default="local")  # local|llm|local+llm|off
     cooldown_s: Mapped[int] = mapped_column(Integer, default=30)
+    # How the picture is turned on screen (cameras are often mounted sideways): 0|90|180|270
+    rotate: Mapped[int] = mapped_column(Integer, default=0)
+    position: Mapped[int] = mapped_column(Integer, default=0)  # order on the wall
+    # Who records: an existing Surveillance Station folder, or Coeus itself.
+    source: Mapped[str] = mapped_column(String(16), default="folder")  # folder|coeus
     # Archive
     recording_folder: Mapped[str] = mapped_column(String(256), default="")
     archive_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -199,18 +204,66 @@ class ArchiveJob(Base):
     video_id: Mapped[str] = mapped_column(String(32), default="")
     error: Mapped[str] = mapped_column(Text, default="")
     attempts: Mapped[int] = mapped_column(Integer, default=0)
+    # Failed tries in a row at the current step, and when the next one is due.
+    failures: Mapped[int] = mapped_column(Integer, default=0)
+    next_try_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow,
                                                  onupdate=utcnow)
 
 
+class Clip(Base):
+    """One recorded file, so the timeline doesn't have to read the disk every time."""
+    __tablename__ = "clips"
+    __table_args__ = (UniqueConstraint("folder", "name"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    folder: Mapped[str] = mapped_column(String(256), index=True)
+    name: Mapped[str] = mapped_column(String(256))   # path inside the camera folder
+    start: Mapped[float] = mapped_column(Float, index=True)  # epoch seconds
+    duration: Mapped[float] = mapped_column(Float, default=0.0)
+    measured: Mapped[bool] = mapped_column(Boolean, default=False)  # by ffprobe, not estimated
+    size: Mapped[int] = mapped_column(Integer, default=0)
+    mtime: Mapped[float] = mapped_column(Float, default=0.0)
+
+
+class Automation(Base):
+    """Look for an allowed person in one region of one camera, then call something.
+
+    Starts when its own webhook address is called, when a person walks into the region, or both.
+    """
+    __tablename__ = "automations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(128))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    trigger: Mapped[str] = mapped_column(String(16), default="webhook")  # webhook|person|both
+    token: Mapped[str] = mapped_column(String(64), default="", index=True)  # its address
+    camera_id: Mapped[int | None] = mapped_column(ForeignKey("cameras.id", ondelete="SET NULL"),
+                                                  nullable=True)
+    # Where to look. region_id empty = the whole picture, unless region_gone is set: then the
+    # region was deleted and the automation waits for a new one instead of looking everywhere.
+    region_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    region_gone: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Who. Everyone in People has to be chosen on purpose; an empty list allows nobody.
+    everyone: Mapped[bool] = mapped_column(Boolean, default=False)
+    person_ids: Mapped[list] = mapped_column(JSON, default=list)
+    method: Mapped[str] = mapped_column(String(16), default="local")  # local|llm|local+llm|both
+    llm_image: Mapped[str] = mapped_column(String(8), default="face")  # face|frame
+    llm_min_confidence: Mapped[float] = mapped_column(Float, default=0.75)
+    max_llm_calls: Mapped[int] = mapped_column(Integer, default=3)
+    window_s: Mapped[float] = mapped_column(Float, default=15.0)
+    cooldown_s: Mapped[int] = mapped_column(Integer, default=30)
+    action: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class GateCheck(Base):
-    """One attempt to recognise someone at the gate camera (webhook, continuous or manual)."""
+    """One run of an automation (the table is older than automations, hence its name)."""
     __tablename__ = "gate_checks"
     id: Mapped[int] = mapped_column(primary_key=True)
+    automation_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
-    trigger: Mapped[str] = mapped_column(String(16))   # webhook|continuous|manual|photo
-    outcome: Mapped[str] = mapped_column(String(16))   # opened|denied|no_match|no_face|...
+    trigger: Mapped[str] = mapped_column(String(16))   # webhook|person|manual
+    outcome: Mapped[str] = mapped_column(String(16))   # matched|denied|no_match|no_face|... (older rows: opened)
     method: Mapped[str] = mapped_column(String(16), default="")
     person_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     person_name: Mapped[str] = mapped_column(String(128), default="")

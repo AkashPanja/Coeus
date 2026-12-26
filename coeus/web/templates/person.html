@@ -1,18 +1,11 @@
 {% extends "base.html" %}{% block title %}{{ person.name }}{% endblock %}
 {% block content %}
-<div class="page-head">
-  <div><div class="crumbs"><a href="/persons">People</a></div><h1>{{ person.name }}</h1><div class="sub">{{ person.samples|length }} face photo(s)</div></div>
-</div>
-<form method="post" action="/persons/{{ person.id }}/samples" enctype="multipart/form-data" class="card">
-{% include "_csrf.html" %}
-<label>Add face photos <span class="hint">3–10 clear photos with one face each: front, slightly turned, different lighting. With and without glasses helps.</span></label>
-<input type="file" name="files" accept="image/*" multiple required>
-<p><button>Upload</button></p></form>
-<div class="grid">
-{% for s in person.samples %}
-<div class="card"><img class="thumb" src="/media/faces/{{ s.id }}" alt="">
-<form method="post" action="/persons/{{ person.id }}/samples/{{ s.id }}/delete">{% include "_csrf.html" %}<button class="small danger">Remove</button></form></div>
-{% endfor %}
-</div>
-<form method="post" action="/persons/{{ person.id }}/delete" onsubmit="return confirm('Delete {{ person.name }} and all their photos?')">{% include "_csrf.html" %}<button class="danger">Delete person</button></form>
+<div class="page-head"><div><div class="crumbs"><a href="/persons">People</a></div><h1>{{ person.name }}</h1></div></div>
+<form method="post" action="/persons/{{ person.id }}/samples" enctype="multipart/form-data" class="card">{% include "_csrf.html" %}
+<h2>Add photos</h2><p class="muted" style="margin-top:0;max-width:62ch">Three to ten clear photos with only {{ person.name }} in them, straight on and slightly turned, with and without glasses. For a camera that looks down, add some from that camera too.</p>
+<div class="copy-field"><input type="file" name="files" accept="image/*" multiple required aria-label="Photos"><button data-busy="Reading faces…">Add</button></div></form>
+{% if person.samples %}<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(130px,1fr))">{% for s in person.samples %}
+<div class="sample"><img src="/media/faces/{{ s.id }}" alt="A photo of {{ person.name }}" loading="lazy"><form method="post" action="/persons/{{ person.id }}/samples/{{ s.id }}/delete">{% include "_csrf.html" %}<button class="small danger">Remove</button></form></div>{% endfor %}</div>
+{% else %}<p class="muted">Without photos Coeus can't recognise {{ person.name }}.</p>{% endif %}
+<form method="post" action="/persons/{{ person.id }}/delete" data-confirm="Delete {{ person.name }} and every photo of them?">{% include "_csrf.html" %}<button class="danger">Delete {{ person.name }}</button></form>
 {% endblock %}

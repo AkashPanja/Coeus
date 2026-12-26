@@ -11,23 +11,35 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from coeus import notify
 from coeus import settings_store as ss
 from coeus.config import Settings
 from coeus.db import session_scope
 from coeus.models import ArchiveJob, Camera, Event, YouTubeAccount
 from coeus.recordings.library import library_root
 from coeus.recordings import merge as mg
-from coeus.recordings.synology import list_camera_folders, scan_segments
+from coeus.recordings.synology import days_on_disk, list_camera_folders, scan_segments
+from coeus.recorder import delete_old
 from coeus.youtube import uploader as yt
 
 log = logging.getLogger(__name__)
 PACIFIC = ZoneInfo("America/Los_Angeles")  # YouTube quota resets at midnight Pacific
 _worker_lock = threading.Lock()
+MAX_TRIES = 3  # failed tries before the owner gets an email; an upload is still tried later
+RETRY_MINUTES = (10, 30, 60, 180, 360)  # wait after the 1st, 2nd, ... failed try
 CATCH_UP_DAYS = 14  # how far back to look for days missed while Coeus was off
 
 
 def recordings_root(db: Session, settings: Settings) -> Path:
     return library_root(settings.recordings_dir, str(ss.get(db, "library.root") or ""))
+
+
+def root_for(db: Session, settings: Settings, folder: str) -> Path:
+    """The folder that holds this camera folder: Coeus's own recordings or the NAS share."""
+    cam = db.scalar(select(Camera).where(Camera.recording_folder == folder))
+    if cam is not None and cam.source == "coeus":
+        return settings.own_recordings_dir
+    return recordings_root(db, settings)
 
 
 def plan_day(db: Session, settings: Settings, camera_folder: str, day: date,
@@ -43,7 +55,7 @@ def plan_day(db: Session, settings: Settings, camera_folder: str, day: date,
                 raise ValueError(f"part {j.part} is {j.status}; cannot re-plan")
             db.delete(j)
         db.flush()
-    segs = scan_segments(recordings_root(db, settings), camera_folder, day,
+    segs = scan_segments(root_for(db, settings, camera_folder), camera_folder, day,
                          settle_seconds=float(ss.get(db, "archive.settle_minutes")) * 60)
     if not segs:
         return []
@@ -76,14 +88,15 @@ def _plan_all_cameras(settings: Settings, day: date) -> tuple[int, bool]:
     """Queue `day` for every archived camera. Returns (parts, whether the day is complete)."""
     n, complete = 0, True
     with session_scope() as db:
-        root = recordings_root(db, settings)
-        folders = [c.recording_folder for c in db.scalars(
-            select(Camera).where(Camera.archive_enabled.is_(True))) if c.recording_folder]
+        share = recordings_root(db, settings)
+        folders = {c.recording_folder: root_for(db, settings, c.recording_folder)
+                   for c in db.scalars(select(Camera).where(Camera.archive_enabled.is_(True)))
+                   if c.recording_folder}
         settle = float(ss.get(db, "archive.settle_minutes")) * 60
-    if folders and not list_camera_folders(root):
-        log.warning("no camera folders in %s (share not mounted?); will try again", root)
+    if share in folders.values() and not list_camera_folders(share):
+        log.warning("no camera folders in %s (share not mounted?); will try again", share)
         return 0, False
-    for folder in folders:
+    for folder, root in folders.items():
         try:
             if len(scan_segments(root, folder, day, settle)) != len(
                     scan_segments(root, folder, day, 0)):
@@ -199,6 +212,7 @@ def merge_job(settings: Settings, job_id: int) -> None:
         out = (settings.work_dir / job.camera_folder.replace("/", "_") /
                f"{job.day}-part{job.part}.mp4")
         job.status, job.attempts, job.error = "merging", job.attempts + 1, ""
+        what = job_name(job)
     try:
         good, bad = mg.validate_segments(segs, settings.ffprobe)
         if not good:
@@ -213,24 +227,42 @@ def merge_job(settings: Settings, job_id: int) -> None:
         _set(job_id, status="merged", output_path=str(out), error=note,
              segments=[{"path": s.path, "start": s.start, "duration": s.duration} for s in good],
              gaps=[list(g) for g in mg.find_gaps(good, gap_s)],
+             failures=0, next_try_at=None,
              duration_s=mg.probe_duration(out, settings.ffprobe) or sum(s.duration for s in good))
     except Exception as err:  # noqa: BLE001
         log.exception("merge failed for job %s", job_id)
-        _set(job_id, status="failed", error=f"merge: {err}")
+        tries = _count_failure(job_id, "pending", f"joining the files failed: {err}")
+        if tries >= MAX_TRIES:
+            _set(job_id, status="failed", next_try_at=None)
+            notify.problem(settings, f"merge:{job_id}", f"{what} can't be prepared for backup",
+                           f"Coeus tried {tries} times to join the files and stopped.\n"
+                           f"Reason: {err}\n\nThe recordings themselves are untouched. Press "
+                           "Retry on the Backup page once the reason is dealt with.")
 
 
-def _is_offline(err: Exception) -> bool:
-    """Network trouble that will pass, as opposed to a request YouTube turned down."""
-    from google.auth.exceptions import TransportError
-    from httplib2 import HttpLib2Error
-    return isinstance(err, (TransportError, HttpLib2Error, OSError, yt.GaveUp))
+def job_name(job: ArchiveJob) -> str:
+    part = f", part {job.part} of {job.parts}" if job.parts > 1 else ""
+    return f"{job.camera_folder}, {job.day}{part}"
+
+
+def _count_failure(job_id: int, status: str, why: str) -> int:
+    """Put the job back in the queue for a later try. Returns failed tries in a row."""
+    with session_scope() as db:
+        job = db.get(ArchiveJob, job_id)
+        if job is None:
+            return 0
+        job.failures = (job.failures or 0) + 1
+        wait = RETRY_MINUTES[min(job.failures, len(RETRY_MINUTES)) - 1]
+        job.next_try_at = datetime.now(timezone.utc) + timedelta(minutes=wait)
+        job.status, job.error = status, f"try {job.failures} failed: {why}"[:500]
+        return job.failures
 
 
 def upload_job(settings: Settings, job_id: int) -> str:
     """Upload one merged part.
 
-    Returns "done", "failed", "unavailable" (its account can't upload now) or "offline"
-    (nothing can: stop for now, the part stays queued).
+    Returns "done", "unavailable" (its account can't take it now) or "retry" (it failed and
+    stays queued; the owner gets an email after MAX_TRIES).
     """
     with session_scope() as db:
         job = db.get(ArchiveJob, job_id)
@@ -245,6 +277,7 @@ def upload_job(settings: Settings, job_id: int) -> str:
             job.status, job.upload_session_uri = "pending", ""
             return "unavailable"
         account_id, client_id, creds = acct.id, acct.client_id, acct.credentials
+        account_name, what = acct.name, job_name(job)
         category = ss.get(db, "youtube.category_id") or "22"
         keep = ss.get(db, "archive.keep_merged")
         segs, gaps = job_segments(job)
@@ -282,7 +315,9 @@ def upload_job(settings: Settings, job_id: int) -> str:
         except Exception as err:  # noqa: BLE001
             log.warning("playlist step failed: %s", err)
             note = f"uploaded, but adding to the playlist failed: {err}"[:500]
-        _set(job_id, status="done", video_id=video_id, upload_session_uri="", error=note)
+        _set(job_id, status="done", video_id=video_id, upload_session_uri="", error=note,
+             failures=0, next_try_at=None)
+        notify.solved(f"upload:{account_id}")
         with session_scope() as db:
             _update_quota(db, client_id, bump=True, block=quota_hit)
         if keep == "delete":
@@ -294,28 +329,32 @@ def upload_job(settings: Settings, job_id: int) -> str:
         with session_scope() as db:
             _update_quota(db, client_id, block=True)
         return "unavailable"
-    except yt.NotConnected as err:
-        log.warning("YouTube sign-in no longer works: %s", err)
-        with session_scope() as db:
-            a = db.get(YouTubeAccount, account_id)
-            if a:
-                a.auth_error = str(err)[:500]
-            _set_waiting(db, job_id, "reconnect the YouTube account to go on")
-        return "unavailable"
     except Exception as err:  # noqa: BLE001
-        if _is_offline(err):
-            log.warning("upload of job %s interrupted: %s", job_id, err)
-            _set(job_id, status="merged", error=f"connection problem, will try again: {err}"[:500])
-            return "offline"
-        log.exception("upload failed for job %s", job_id)
-        _set(job_id, status="failed", error=f"upload: {err}")
-        return "failed"
+        signed_out = isinstance(err, yt.NotConnected)
+        log.warning("upload of job %s failed: %s", job_id, err)
+        tries = _count_failure(job_id, "merged", str(err) or type(err).__name__)
+        if tries < MAX_TRIES:
+            return "retry"
+        if signed_out:  # more tries are pointless until someone signs in again
+            with session_scope() as db:
+                a = db.get(YouTubeAccount, account_id)
+                if a:
+                    a.auth_error = str(err)[:500]
+        fix = (f"Google no longer accepts the sign-in for “{account_name}”. Reconnect it on the "
+               "YouTube accounts page." if signed_out else
+               "Coeus keeps trying every few hours.")
+        notify.problem(settings, f"upload:{account_id}", f"{what} isn't backed up to YouTube",
+                       f"Coeus tried {tries} times and couldn't upload {what} to the YouTube "
+                       f"account “{account_name}”.\nReason: {err}\n\n{fix} The video stays in the "
+                       "queue and uploads as soon as the problem is fixed.")
+        return "retry"
 
 
-def _set_waiting(db: Session, job_id: int, why: str) -> None:
-    job = db.get(ArchiveJob, job_id)
-    if job:
-        job.status, job.error = "merged", why
+def retry_waiting(db: Session, account: YouTubeAccount) -> None:
+    """The account works again: its waiting parts go on the next run, not hours later."""
+    for job in db.scalars(select(ArchiveJob).where(ArchiveJob.status == "merged")):
+        if (_job_account(db, job)[1] or None) is account:
+            job.failures, job.next_try_at = 0, None
 
 
 def cancel_job(db: Session, job: ArchiveJob) -> None:
@@ -360,9 +399,20 @@ def _next_job(db: Session, status: str) -> int | None:
     Jobs for unavailable accounts are skipped (and get a note), so one exhausted account
     never blocks the others, and nothing is merged that can't be uploaded soon.
     """
+    now = datetime.now(timezone.utc)
+    # An account with a part that keeps failing gets no more parts prepared, so merged files
+    # (several GB each) don't pile up behind it.
+    stuck = {acct.id for j in db.scalars(select(ArchiveJob).where(
+        ArchiveJob.status == "merged", ArchiveJob.failures > 0))
+        if (acct := _job_account(db, j)[1])} if status == "pending" else set()
     for job in db.scalars(select(ArchiveJob).where(ArchiveJob.status == status)
                           .order_by(ArchiveJob.day, ArchiveJob.part)):
+        due = job.next_try_at
+        if due and (due if due.tzinfo else due.replace(tzinfo=timezone.utc)) > now:
+            continue
         _, acct = _job_account(db, job)
+        if acct and acct.id in stuck:
+            continue
         why = account_unavailable(db, acct)
         if not why:
             return job.id
@@ -376,8 +426,7 @@ def run_worker(settings: Settings) -> None:
         return
     try:
         while True:
-            if not _try_uploads(settings):  # finish already-merged parts first
-                break
+            _try_uploads(settings)  # finish already-merged parts first
             with session_scope() as db:
                 job_id = _next_job(db, "pending")
             if job_id is None:
@@ -386,23 +435,87 @@ def run_worker(settings: Settings) -> None:
             with session_scope() as db:
                 job = db.get(ArchiveJob, job_id)  # may have been removed meanwhile
                 merged = job is not None and job.status == "merged"
-            if merged and upload_job(settings, job_id) == "offline":
-                break  # don't fill the disk with parts that can't be sent
+            if merged:
+                upload_job(settings, job_id)  # right away, so merged files don't pile up
     finally:
         _worker_lock.release()
 
 
-def _try_uploads(settings: Settings) -> bool:
-    """Upload every merged part whose account can take it. False when there's no connection."""
+def _try_uploads(settings: Settings) -> None:
+    """Upload every merged part whose account can take it."""
     tried: set[int] = set()
     while True:
         with session_scope() as db:
             job_id = _next_job(db, "merged")
         if job_id is None or job_id in tried:
-            return True
+            return
         tried.add(job_id)
-        if upload_job(settings, job_id) == "offline":
-            return False
+        upload_job(settings, job_id)
+
+
+def footage_at_risk(db: Session, settings: Settings, today: date) -> list[str]:
+    """Days still waiting for backup that the NAS is likely to delete next.
+
+    Surveillance Station deletes the oldest footage first, by its own rules, and Coeus can't
+    stop it. So a day that has waited over two days and is among the two oldest days left in
+    its folder is in danger.
+    """
+    waiting: dict[str, set[str]] = {}
+    for job in db.scalars(select(ArchiveJob).where(ArchiveJob.status.not_in(
+            ("done", "cancelled")))):
+        if date.fromisoformat(job.day) < today - timedelta(days=2):
+            waiting.setdefault(job.camera_folder, set()).add(job.day)
+    risky = []
+    for folder, days in waiting.items():
+        on_disk = days_on_disk(root_for(db, settings, folder), folder)
+        oldest = [d.isoformat() for d in on_disk[:2]]
+        risky += [f"{folder}, {d}" for d in sorted(days) if d in oldest]
+    return risky
+
+
+def clean_own_recordings(settings: Settings) -> int:
+    """Delete Coeus's own old recordings, but never a day that still has to be backed up."""
+    n = 0
+    with session_scope() as db:
+        keep = max(1, int(ss.get(db, "recorder.keep_days") or 7))
+        for cam in db.scalars(select(Camera).where(Camera.source == "coeus")):
+            if not cam.recording_folder:
+                continue
+
+            def backed_up(day: date, cam=cam) -> bool:
+                if not cam.archive_enabled:
+                    return True
+                jobs = db.scalars(select(ArchiveJob).where(
+                    ArchiveJob.camera_folder == cam.recording_folder,
+                    ArchiveJob.day == day.isoformat())).all()
+                return bool(jobs) and all(j.status in ("done", "cancelled") for j in jobs)
+            n += delete_old(settings.own_recordings_dir / cam.recording_folder, keep, backed_up)
+    return n
+
+
+def check_backup(settings: Settings, now: datetime | None = None) -> None:
+    """Daily look at footage that might be lost; mails the owner if there is any."""
+    now = now or datetime.now(ZoneInfo(settings.timezone))
+    yesterday = now.date() - timedelta(days=1)
+    with session_scope() as db:
+        risky = footage_at_risk(db, settings, now.date())
+        silent = []
+        for cam in db.scalars(select(Camera).where(Camera.archive_enabled.is_(True))):
+            on_disk = days_on_disk(root_for(db, settings, cam.recording_folder),
+                                   cam.recording_folder) if cam.recording_folder else []
+            if on_disk and yesterday not in on_disk:
+                silent.append(cam.name)
+    if risky:
+        notify.problem(settings, "risk", "some footage may be deleted before it is backed up",
+                       "These days are not on YouTube yet, and they are the oldest ones on the "
+                       "NAS, so Surveillance Station will likely delete them next:\n\n"
+                       + "\n".join(f"- {r}" for r in risky)
+                       + "\n\nTo keep them, give Surveillance Station more space or more days, "
+                         "or fix what is holding up the Backup page.")
+    for name in silent:
+        notify.problem(settings, f"silent:{name}", f"{name} recorded nothing on {yesterday}",
+                       f"There are no recordings from {name} for {yesterday}. The camera or its "
+                       "recording schedule may be off.")
 
 
 def cleanup_events(settings: Settings) -> int:

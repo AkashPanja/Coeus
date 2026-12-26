@@ -40,7 +40,7 @@ def test_login_logout_and_bad_password(client):
     assert "Invalid username or password" in login(client, "wrong").text
     r = login(client)
     assert r.status_code == 303 and r.headers["location"] == "/"
-    assert "Dashboard" in client.get("/").text
+    assert "Add your first camera" in client.get("/").text
     tok = csrf(client, "/")
     client.post("/logout", data={"csrf_token": tok})
     assert client.get("/", follow_redirects=False).status_code == 303
@@ -60,7 +60,8 @@ def test_post_without_csrf_rejected(client):
 def test_all_pages_render(client):
     login(client)
     for path in ["/", "/cameras", "/cameras/new", "/recordings", "/recordings/Front Door",
-                 "/jobs", "/persons", "/rules", "/rules/new", "/events", "/settings", "/users",
+                 "/jobs", "/persons", "/automations", "/automations/new", "/rules", "/rules/new",
+                 "/gate", "/system", "/cameras/new?source=coeus", "/events", "/settings", "/users",
                  "/youtube", "/youtube/new", "/library", "/library?path=Front Door"]:
         r = client.get(path)
         assert r.status_code == 200, (path, r.text[:300])
@@ -103,12 +104,18 @@ def test_recordings_quick_add_asks_for_account(client):
     assert "Add a YouTube account" in client.get("/recordings").text
     aid = add_account()
     page = client.get("/recordings").text
-    assert "Upload to which YouTube account?" in page
-    r = client.post("/recordings/Front Door/add", data={"csrf_token": tok})
-    assert "Choose which YouTube account" in r.text
+    assert "Back up to Home" in page
     r = client.post("/recordings/Front Door/add", data={"csrf_token": tok,
                                                        "yt_account_id": str(aid)})
-    assert "archived daily to Home" in r.text
+    assert "backed up every night to Home" in r.text
+
+
+def test_a_camera_can_join_the_wall_without_backup(client):
+    login(client)
+    tok = csrf(client, "/recordings")
+    r = client.post("/recordings/Front Door/add", data={"csrf_token": tok})
+    assert "Front Door is on the wall now." in r.text
+    assert '"recorded": true' in client.get("/").text
 
 
 def test_account_connect_and_test_flow(client, monkeypatch):
@@ -146,7 +153,7 @@ def test_account_connect_and_test_flow(client, monkeypatch):
 def test_library_picker(client, settings):
     login(client)
     page = client.get("/library").text
-    assert "Detected automatically" in page and "Front Door" in client.get("/library?path=").text
+    assert "Found for you" in page and "Front Door" in client.get("/library?path=").text
     tok = csrf(client, "/library")
     r = client.post("/library/select", data={"csrf_token": tok, "path": "Front Door"})
     assert "single camera folder" in r.text  # picked a camera: parent (the mount) is used
@@ -162,11 +169,10 @@ def test_camera_rule_and_settings_flow(client):
     assert r.status_code == 200 and "Saved camera Front Door" in r.text
     assert "create camera" not in client.get("/recordings").text
 
-    r = client.post("/cameras/1/zones", json={"zones": [
+    r = client.post("/api/cameras/1/regions", json={"regions": [
         {"name": "gate", "kind": "include", "points": [[0, 0], [0.5, 0], [0.5, 0.5]],
-         "min_motion_ratio": 0.02}, {"name": "bad", "points": [[0, 0]]}]},
-        headers={"X-CSRF-Token": tok})
-    assert r.json() == {"ok": True, "count": 1}
+         "min_motion_ratio": 0.02}]}, headers={"X-CSRF-Token": tok})
+    assert [z["name"] for z in r.json()["regions"]] == ["gate"]
 
     r = client.post("/persons", data={"csrf_token": tok, "name": "Alex"})
     assert "Alex" in r.text
@@ -178,14 +184,26 @@ def test_camera_rule_and_settings_flow(client):
         "cooldown_s": "60", "actions": '[{"type": "webhook", "url": "http://127.0.0.1:9/x"}]'})
     assert "Saved rule Known at gate" in r.text
     r = client.post("/rules/save", data={"csrf_token": tok, "name": "Bad", "actions": "{nope"})
-    assert "Invalid actions JSON" in r.text
+    assert "The actions could not be read" in r.text
 
     r = client.post("/settings", data={"csrf_token": tok, "archive__schedule_time": "02:15",
-                                       "llm__provider": "anthropic", "llm__api_key": "sk-ant-123456789",
+                                       "ai_provider": "anthropic", "ai_anthropic_key": "sk-ant-123456789",
+                                       "ai_openai_key": "sk-other-987654321",
                                        "faces__threshold": "0.4"})
     assert "Settings saved" in r.text
     page = client.get("/settings").text
-    assert "sk-ant-123456789" not in page and "6789" in page
+    assert "sk-ant-123456789" not in page and "6789" in page and "sk-other-987654321" not in page
+    provider = client.app.state.runtime.llm()
+    assert (provider.name, provider.api_key) == ("anthropic", "sk-ant-123456789")
+    # Switching keeps the other key; saving without typing a key keeps it too.
+    client.post("/settings", data={"csrf_token": tok, "ai_provider": "openai"})
+    provider = client.app.state.runtime.llm()
+    assert (provider.name, provider.api_key) == ("openai", "sk-other-987654321")
+    client.post("/settings", data={"csrf_token": tok, "ai_provider": "openai",
+                                   "ai_openai_forget": "on"})
+    assert client.app.state.runtime.llm().api_key == ""
+    client.post("/settings", data={"csrf_token": tok, "ai_provider": "none"})
+    assert client.app.state.runtime.llm() is None
     assert 'value="02:15"' in page
 
 
@@ -197,42 +215,6 @@ def test_archive_queue_from_recordings(client, settings):
     r = client.post("/recordings/Front Door/2025-05-16/archive", data={"csrf_token": tok})
     assert r.status_code == 200 and "Queued 1 part(s)" in r.text
     assert "Front Door" in client.get("/jobs").text
-
-
-def test_gate_webhook(client, monkeypatch):
-    app = client.app
-    ctl = app.state.runtime.gate
-    cfg = ctl.config()
-    assert client.post(f"/api/hooks/gate/wrong").status_code == 404
-    r = client.post(f"/api/hooks/gate/{cfg.token}")
-    assert r.status_code == 409  # gate off
-    cfg.enabled, cfg.camera_id = True, 1
-    ctl.save(cfg)
-    monkeypatch.setattr(ctl, "check", lambda trigger, window_s=None: {"outcome": "opened",
-                                                                     "trigger": trigger})
-    r = client.get(f"/api/hooks/gate/{cfg.token}")  # no login, no CSRF
-    assert r.json() == {"outcome": "opened", "trigger": "webhook"}
-    cfg.mode = "continuous"
-    ctl.save(cfg)
-    assert client.post(f"/api/hooks/gate/{cfg.token}").status_code == 409
-
-
-def test_gate_page_save(client):
-    login(client)
-    tok = csrf(client, "/gate")
-    tok = csrf(client, "/cameras/new")
-    client.post("/cameras/save", data={"csrf_token": tok, **CAM, "archive_enabled": ""})
-    r = client.post("/gate/save", data={
-        "csrf_token": tok, "enabled": "on", "camera_id": "1", "mode": "webhook",
-        "method": "local+llm", "llm_min_confidence": "0.8", "window_s": "10",
-        "action": '{"type": "homeassistant", "service": "cover.open_cover", '
-                  '"data": {"entity_id": "cover.gate"}}'})
-    assert "none is set up" in r.text  # LLM method chosen but no provider
-    cfg = client.app.state.runtime.gate.config()
-    assert cfg.enabled and cfg.method == "local+llm" and cfg.action["service"] == "cover.open_cover"
-    assert "/api/hooks/gate/" + cfg.token in client.get("/gate").text
-    r = client.post("/gate/save", data={"csrf_token": tok, "action": "[1]"})
-    assert "Gate action" in r.text
 
 
 def test_only_one_camera_watched_live(client):

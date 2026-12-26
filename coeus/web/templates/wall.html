@@ -1,0 +1,41 @@
+{% extends "base.html" %}{% block title %}Wall{% endblock %}
+{% block body_class %}on-wall{% endblock %}
+{% block content %}
+{% if not cams %}
+<div class="empty">
+  <div class="mark">{{ i.mark() }}</div>
+  <h1>{{ 'Add your first camera' if user.is_admin else 'No cameras yet' }}</h1>
+  {% if user.is_admin %}
+  <p>Connect a camera and let Coeus record it, or use the recordings that Synology Surveillance Station already makes.</p>
+  <div class="actions"><a class="btn" href="/cameras/new?source=coeus">Connect a camera</a><a class="btn secondary" href="/library">Use existing recordings</a></div>
+  {% else %}<p>An admin has to give you access to a camera first.</p>{% endif %}
+</div>
+{% else %}
+<div class="wall" id="wall">
+  <section class="stage" id="stage" aria-label="Cameras"></section>
+  <aside class="side">
+    <div class="panel" id="calendar"></div>
+    <div class="panel moments"><h2>Events</h2><ol id="moments"></ol></div>
+  </aside>
+  <section class="deck" id="deck" aria-label="Playback">
+    <div class="transport">
+      <button class="icon-btn wide-only" data-do="prev" title="Previous event (P)" aria-label="Previous event">{{ i.icon('prev') }}</button>
+      <button class="icon-btn" data-do="back" title="Back 10 seconds (←)" aria-label="Back 10 seconds">{{ i.icon('back10') }}</button>
+      <button class="icon-btn play" data-do="play" title="Play or pause (space)" aria-label="Play">{{ i.icon('play') }}</button>
+      <button class="icon-btn" data-do="fwd" title="Forward 10 seconds (→)" aria-label="Forward 10 seconds">{{ i.icon('fwd10') }}</button>
+      <button class="icon-btn wide-only" data-do="next" title="Next event (N)" aria-label="Next event">{{ i.icon('next') }}</button>
+    </div>
+    <button class="clock" id="clock" title="Pick a day"><b>--:--:--</b><small></small></button>
+    <div class="deck-right">
+      <div class="speeds" id="speeds" role="group" aria-label="Speed"></div>
+      <button class="go-live" data-do="live">Live</button>
+    </div>
+    <div class="track" id="track" tabindex="0" role="slider" aria-label="Timeline: drag to move through time, scroll to zoom"><canvas></canvas></div>
+  </section>
+</div>
+<div class="sheet" id="day-sheet" hidden><div class="panel" id="calendar-sheet" role="dialog" aria-label="Pick a day"></div></div>
+<template id="icons">{% for n in ['play','pause','focus','sound','mute','photo','left','right'] %}<span data-icon="{{ n }}">{{ i.icon(n) }}</span>{% endfor %}</template>
+<script type="application/json" id="config">{{ config|tojson }}</script>
+<script src="/static/wall.js" defer></script>
+{% endif %}
+{% endblock %}

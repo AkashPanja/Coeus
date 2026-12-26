@@ -133,6 +133,7 @@ def account_connect(request: Request, aid: int, redirect_url: str = Form(...),
     try:
         acct.credentials = yt.finish_authorization(acct.client_config, verifier, redirect_url)
         acct.auth_error = ""
+        archive.retry_waiting(db, acct)
     except Exception as err:  # noqa: BLE001
         flash(request, f"Google did not accept that: {err}", "error")
         return redirect(f"/youtube/{aid}/connect?next={quote(_safe_next(next))}")
@@ -232,7 +233,7 @@ def library_page(request: Request, path: str | None = None, user: User = Depends
         here, children = library.browse(mount, browse_rel)
     except (library.OutsideMount, FileNotFoundError):
         here, children = library.browse(mount, "")
-    crumbs, acc = [("/ (mounted path)", "")], []
+    crumbs, acc = [("All folders", "")], []
     for part in [p for p in here.rel.split("/") if p]:
         acc.append(part)
         crumbs.append((part, "/".join(acc)))

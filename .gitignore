@@ -7,3 +7,4 @@ data/
 .env
 sample-volume/
 graphify-out/
+*.whl

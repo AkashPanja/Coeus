@@ -1,18 +1,11 @@
 {% extends "base.html" %}{% block title %}{{ folder }}{% endblock %}
+{% set words = {'pending': 'Waiting', 'merging': 'Joining', 'merged': 'Ready to upload', 'uploading': 'Uploading', 'done': 'Backed up', 'failed': 'Failed', 'cancelled': 'Cancelled'} %}
 {% block content %}
-<div class="page-head">
-  <div><div class="crumbs"><a href="/recordings">Recordings</a></div><h1>{{ folder }}</h1><div class="sub">Days found in this camera folder.</div></div>
-</div>
-<div class="table-wrap"><table>
-<tr><th>Day</th><th>Segments</th><th>Size</th><th>First</th><th>Last</th><th>Archive</th><th></th></tr>
+<div class="page-head"><div><div class="crumbs"><a href="/recordings">Backup</a></div><h1>{{ folder }}</h1></div></div>
+<div class="table-wrap"><table><tr><th>Day</th><th>Recorded</th><th>Files</th><th>Size</th><th>Backup</th><th></th></tr>
 {% for d in days %}{% set js = jobs.get(d.day.isoformat(), []) %}
-<tr><td class="time">{{ d.day }}</td><td>{{ d.count }}</td><td>{{ d.size|filesize }}</td>
-<td>{{ d.first.strftime('%H:%M') }}</td><td>{{ d.last.strftime('%H:%M') }}</td>
-<td>{% for j in js|sort(attribute='part') %}<span class="badge {{ j.status }}" title="{{ j.error }}">part {{ j.part }}: {{ j.status }}</span>
-  {% if j.video_id %}<a href="https://youtu.be/{{ j.video_id }}" target="_blank">▶</a>{% endif %} {% endfor %}</td>
-<td><form method="post" action="/recordings/{{ folder|urlencode }}/{{ d.day.isoformat() }}/archive" class="inline">{% include "_csrf.html" %}
-  {% if js %}<input type="hidden" name="replan" value="1"><button class="small secondary" title="Re-plan parts that are not done">Re-plan</button>
-  {% else %}<button class="small">Merge &amp; upload</button>{% endif %}</form></td></tr>
-{% else %}<tr><td colspan="7" class="muted">No finished segments.</td></tr>{% endfor %}
-</table></div>
+<tr><td class="time"><strong>{{ d.day.strftime('%a %d %b') }}</strong></td><td class="num">{{ d.first.strftime('%H:%M') }} to {{ d.last.strftime('%H:%M') }}</td><td class="num">{{ d.count }}</td><td class="num">{{ d.size|filesize }}</td>
+<td><span>{% for j in js|sort(attribute='part') %}<span class="badge {{ j.status }}" title="{{ j.error }}">{{ words.get(j.status, j.status) }}{% if j.parts > 1 %} ({{ j.part }} of {{ j.parts }}){% endif %}</span>{% if j.video_id %} <a href="https://youtu.be/{{ j.video_id }}" target="_blank" rel="noopener">Video</a>{% endif %} {% else %}<span class="muted">Not backed up</span>{% endfor %}</span></td>
+<td><form method="post" action="/recordings/{{ folder|urlencode }}/{{ d.day.isoformat() }}/archive" class="inline">{% include "_csrf.html" %}{% if js %}<input type="hidden" name="replan" value="1"><button class="small secondary" title="Look at the files again and redo what isn't uploaded yet">Redo</button>{% else %}<button class="small secondary">Back up now</button>{% endif %}</form></td></tr>
+{% else %}<tr><td colspan="6" class="muted">No finished recordings in this folder.</td></tr>{% endfor %}</table></div>
 {% endblock %}

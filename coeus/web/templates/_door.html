@@ -1,0 +1,14 @@
+{# The picture beside the login form: a day of recordings as light, drawn, never photographed. #}
+<div class="door-art" aria-hidden="true"><canvas id="art"></canvas></div>
+<script>
+(()=>{const c=document.getElementById('art'),x=c.getContext('2d'),still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+let W,H,D,rows;const rnd=(n)=>{const s=Math.sin(n*127.1)*43758.5453;return s-Math.floor(s)};
+function size(){D=devicePixelRatio||1;W=c.clientWidth;H=c.clientHeight;c.width=W*D;c.height=H*D;
+  const h=Math.max(16,H/22);rows=[];for(let i=0,y=-h/2;y<H;i++,y+=h){let bx=0,b=[];while(bx<3){const w=.02+rnd(i*31+b.length)*.3,g=.003+Math.pow(rnd(i*17+b.length*3),5)*.16;b.push([bx,w,.10+rnd(i*7+b.length*13)*.34]);bx+=w+g}rows.push({y,h,b,v:.006+rnd(i+99)*.014,o:rnd(i*5)*2})}}
+function draw(t){x.setTransform(D,0,0,D,0,0);x.fillStyle='#151517';x.fillRect(0,0,W,H);const px=Math.round(W*.62);
+  for(const r of rows){const off=(r.o+t*r.v)%3;for(const [b,w,a] of r.b)for(const k of [0,3]){const l=(b+k-off)*W,ww=w*W-3;if(l>W||l+ww<0)continue;
+    const lit=l<px&&l+ww>px;x.fillStyle=lit?'rgba(255,210,63,.9)':`rgba(243,242,238,${a*(l+ww<px?1:.32)})`;x.beginPath();x.roundRect(l,r.y+2,ww,r.h-4,3);x.fill()}}
+  x.fillStyle='#ffd23f';x.fillRect(px-1,0,2,H)}
+addEventListener('resize',()=>{size();draw(0)});size();draw(0);
+if(!still){const t0=performance.now();(function f(n){draw((n-t0)/1000);requestAnimationFrame(f)})(t0)}})();
+</script>

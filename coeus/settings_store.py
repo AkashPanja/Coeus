@@ -16,6 +16,8 @@ DEFAULTS: dict[str, Any] = {
     "archive.keep_merged": "delete",  # delete|keep
     "archive.settle_minutes": 5,
     "archive.last_planned_day": "",  # YYYY-MM-DD; days after it are still to be queued
+    # Coeus's own recordings (cameras without Surveillance Station)
+    "recorder.keep_days": 7,
     # Recordings library: folder (relative to the mounted path) that holds the camera folders
     "library.root": "",
     # YouTube (accounts live in their own table; quota state is keyed by OAuth client id)
@@ -23,13 +25,15 @@ DEFAULTS: dict[str, Any] = {
     "youtube.quota": {},  # {client_id: {"date": ..., "count": n, "blocked_until": iso}}
     # Live watching: how many cameras may be analysed continuously (NAS CPU budget)
     "live.max_cameras": 1,
-    # Gate: one camera that opens a gate for allowed people (see coeus/gate.py)
+    # The single gate setup of older versions, kept after it became an automation
     "gate": {},
     # Face recognition
     "faces.threshold": 0.363,
     "faces.dedupe_seconds": 60,
-    # LLM
-    "llm.provider": "none",  # none|anthropic|openai
+    # AI provider: which one is used, and the settings of each so switching keeps them
+    "llm.provider": "none",  # none or a key of coeus.llm.providers.CATALOG
+    "llm.configs": {},  # {provider: {"model", "api_key", "base_url"}}
+    # Older versions had one set for all providers; see llm_choice()
     "llm.model": "",
     "llm.api_key": "",
     "llm.base_url": "",
@@ -37,11 +41,20 @@ DEFAULTS: dict[str, Any] = {
     # Home Assistant
     "ha.url": "",
     "ha.token": "",
+    # Failure emails (SMTP)
+    "mail.host": "",
+    "mail.port": 587,
+    "mail.security": "starttls",  # starttls|ssl|none
+    "mail.user": "",
+    "mail.password": "",
+    "mail.from": "",
+    "mail.to": "",
+    "mail.sent": {},  # {problem key: when it was last mailed}
     # Events
     "events.retention_days": 30,
 }
 
-SECRET_KEYS = {"llm.api_key", "ha.token"}
+SECRET_KEYS = {"llm.api_key", "llm.configs", "ha.token", "mail.password"}
 
 
 def get(db: Session, key: str) -> Any:
@@ -65,3 +78,23 @@ def mask(value: Any) -> str:
         return ""
     s = str(value)
     return "•" * 8 + s[-4:] if len(s) > 8 else "•" * 8
+
+
+def llm_choice(cfg: dict[str, Any]) -> tuple[str, dict]:
+    """The chosen AI provider and its settings, from a {key: value} settings dict.
+
+    Before each provider had its own settings there was one shared set, where "openai" stood
+    for anything that speaks its protocol. Those settings go on working.
+    """
+    name = cfg.get("llm.provider") or "none"
+    configs = cfg.get("llm.configs") or {}
+    if name in configs or name == "none":
+        return name, configs.get(name) or {}
+    old = {k: cfg.get(f"llm.{k}") or "" for k in ("model", "api_key", "base_url")}
+    if name == "openai" and old["base_url"] and "api.openai.com" not in old["base_url"]:
+        name = ("openrouter" if "openrouter.ai" in old["base_url"] else
+                "grok" if "api.x.ai" in old["base_url"] or "api.grok.com" in old["base_url"] else
+                "ollama" if ":11434" in old["base_url"] else "custom")
+        if name in configs:
+            return name, configs[name]
+    return name, old

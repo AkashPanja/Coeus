@@ -104,6 +104,21 @@ def list_camera_folders(root: Path) -> list[str]:
     return sorted(p.name for p in root.iterdir() if is_camera_folder(p))
 
 
+def days_on_disk(root: Path, camera_folder: str) -> list[date]:
+    """Days that have footage, oldest first. Reads folder and file names only."""
+    cam_dir, days = root / camera_folder, set()
+    if not cam_dir.is_dir():
+        return []
+    for child in cam_dir.iterdir():
+        m = DAY_DIR_RE.match(child.name)
+        if m and child.is_dir():
+            if any(child.iterdir()):
+                days.add(datetime.strptime(m["date"], "%Y%m%d").date())
+        elif info := parse_segment_name(child.name):
+            days.add(info["local_start"].date())
+    return sorted(days)
+
+
 def _day_dirs(cam_dir: Path, day: date | None = None) -> list[Path]:
     out = []
     for child in cam_dir.iterdir():
@@ -158,7 +173,3 @@ def summarize_days(root: Path, camera_folder: str, settle_seconds: float = 300) 
     for seg in scan_segments(root, camera_folder, None, settle_seconds):
         by_day.setdefault(seg.day, DaySummary(seg.day)).segments.append(seg)
     return [by_day[d] for d in sorted(by_day, reverse=True)]
-
-
-def yesterday(tz_now: datetime) -> date:
-    return (tz_now - timedelta(days=1)).date()

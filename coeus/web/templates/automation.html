@@ -1,0 +1,112 @@
+{% extends "base.html" %}{% block title %}{{ a.name or 'New automation' }}{% endblock %}
+{% block head %}<script src="/static/regions.js" defer></script><script src="/static/actions.js" defer></script>{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><div class="crumbs"><a href="/automations">Automations</a></div><h1>{{ a.name or 'New automation' }}</h1></div>
+  {% if a.id %}<div class="actions">
+    <form method="post" action="/automations/{{ a.id }}/run" class="inline">{% include "_csrf.html" %}<button data-busy="Looking…" {{ 'disabled' if not a.enabled or problem }}>Try it now</button></form>
+    <form method="post" action="/automations/{{ a.id }}/call" class="inline" data-confirm="This makes the call for real, without looking at the camera." data-yes="Call it" data-plain="1">{% include "_csrf.html" %}<button class="secondary">Test the call</button></form>
+  </div>{% endif %}
+</div>
+{% if problem %}<div class="flash error">{{ problem }}</div>{% endif %}
+{% if not cams %}<div class="card"><p>Add a camera with a live stream first.</p><a class="btn" href="/cameras/new?source=coeus">Add a camera</a></div>{% else %}
+{% if a.id and a.trigger in ('webhook', 'both') %}
+<div class="card"><h2>Its address</h2>
+  <p class="muted" style="margin-top:0">Whatever calls this address (GET or POST) starts the check. Keep it private: knowing it is enough to use it.</p>
+  <div class="copy-field"><input type="text" value="{{ hook }}" readonly aria-label="Address" id="hook"><button type="button" class="secondary" id="copy">Copy</button></div>
+  <details><summary>Set up the doorbell in Home Assistant</summary>
+  <p>Put this in <code>configuration.yaml</code> and restart Home Assistant. Replace the bell and gate names with yours.</p>
+<pre>rest_command:
+  coeus_check:
+    url: "{{ hook }}?wait=false"
+    method: post
+
+automation:
+  - alias: Bell rings, ask Coeus who it is
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.doorbell
+        to: "on"
+    actions:
+      - action: rest_command.coeus_check
+
+  - alias: Coeus knows them, open the gate
+    triggers:
+      - trigger: webhook
+        webhook_id: open-gate-CHANGE-THIS-TO-SOMETHING-LONG
+        allowed_methods: [POST]
+        local_only: true
+    actions:
+      - action: switch.turn_on
+        target:
+          entity_id: switch.front_gate</pre>
+  <p>Then, under “Call this” below, use a webhook with the address <code>http://YOUR-HOME-ASSISTANT:8123/api/webhook/open-gate-CHANGE-THIS-TO-SOMETHING-LONG</code>.</p></details>
+  <form method="post" action="/automations/{{ a.id }}/token" data-confirm="The current address stops working at once." data-yes="Make a new address">{% include "_csrf.html" %}<button class="small danger">Make a new address</button></form>
+</div>{% endif %}
+
+<form method="post" action="/automations/save" class="card" id="form">{% include "_csrf.html" %}<input type="hidden" name="id" value="{{ a.id or '' }}"><input type="hidden" name="actions">
+<div class="step"><h2>Name</h2><div><input type="text" name="name" value="{{ a.name }}" placeholder="Doorbell opens the gate" required maxlength="128" aria-label="Name">
+  <label><input type="checkbox" name="enabled" {{ 'checked' if a.enabled }}> Switched on</label></div></div>
+
+<div class="step"><h2>When</h2><div class="pick">
+  {% for v, t, d in [('webhook', 'Its address is called', 'For a doorbell, through Home Assistant or anything that can call a web address.'), ('person', 'A person walks into the region', 'Coeus watches the camera live and starts when it sees a person there.'), ('both', 'Either of them', '')] %}
+  <label><input type="radio" name="trigger" value="{{ v }}" {{ 'checked' if a.trigger == v }}><span>{{ t }}{% if d %}<small>{{ d }}</small>{% endif %}</span></label>{% endfor %}</div></div>
+
+<div class="step"><h2>Where</h2><div class="region-pick">
+  <label for="cam">Camera</label><select id="cam" name="camera_id">{% for c in cams %}<option value="{{ c.id }}" {{ 'selected' if c.id == a.camera_id }}>{{ c.name }}</option>{% endfor %}</select>
+  <canvas id="pic" title="Draw on the picture" aria-hidden="true"></canvas>
+  <div class="checks" id="regions" role="radiogroup" aria-label="Region"></div>
+  <p class="hint" style="margin:8px 0 0">Coeus only looks at faces inside the region you choose.</p></div></div>
+
+<div class="step"><h2>Who</h2><div>
+  <div class="checks">{% for p in people %}<label><input type="checkbox" name="person_ids" value="{{ p.id }}" {{ 'checked' if p.id in a.person_ids }}>{{ p.name }}{% if not p.samples %} <small class="hint">no photos</small>{% endif %}</label>{% else %}<p class="muted" style="margin:4px 0">Nobody is in People yet. <a href="/persons">Add your family with a few photos each</a>, then come back.</p>{% endfor %}</div>
+  <label><input type="checkbox" name="who" value="everyone" {{ 'checked' if a.everyone }}> Everyone in People, also people you add later</label>
+  <p class="notice">A photo of a face can fool this. Treat it as a convenience and not as a lock, and don't rely on it to keep someone out.</p></div></div>
+
+<div class="step"><h2>Call this</h2><div><div data-actions data-max="1" {{ 'data-ha' if ha_ready }} data-vars="You can use {person}, {confidence}, {camera}, {region} and {time}."></div></div></div>
+
+<details class="step-more" {{ 'open' if a.method != 'local' }}><summary>More options</summary>
+<div class="row">
+  <div><label for="win">Look for up to (seconds)</label><input type="number" id="win" name="window_s" min="2" max="60" value="{{ a.window_s|int }}"></div>
+  <div><label for="cool">After a match, wait (seconds)</label><input type="number" id="cool" name="cooldown_s" min="0" max="3600" value="{{ a.cooldown_s }}"></div>
+  <div><label for="meth">Recognise with</label><select id="meth" name="method">{% for m, t in [('local', 'Face match on this device'), ('local+llm', 'This device, then AI if unsure'), ('both', 'This device and AI must agree'), ('llm', 'AI only')] %}<option value="{{ m }}" {{ 'selected' if a.method == m }}>{{ t }}</option>{% endfor %}</select></div>
+</div>
+<div class="row" id="ai">
+  <div><label for="img">Send the AI</label><select id="img" name="llm_image"><option value="face">The face only</option><option value="frame" {{ 'selected' if a.llm_image == 'frame' }}>The whole region</option></select></div>
+  <div><label for="conf">AI must be this sure <span class="hint">0.3 to 0.99</span></label><input type="number" id="conf" name="llm_min_confidence" step="0.01" min="0.3" max="0.99" value="{{ a.llm_min_confidence }}"></div>
+  <div><label for="calls">AI questions per check, at most</label><input type="number" id="calls" name="max_llm_calls" min="0" max="10" value="{{ a.max_llm_calls }}"></div>
+</div>
+<p class="hint" id="ainote">{% if llm_ready %}Many AI models refuse to say who a face belongs to. Try a photo on the Automations page before you rely on one.{% else %}No AI is chosen yet. <a href="/settings#ai">Choose one in Settings</a>.{% endif %}</p>
+</details>
+<div class="form-foot"><button>Save</button><a href="/automations">Cancel</a></div>
+</form>
+
+{% if a.id %}
+<div class="section-title"><h2>Recent runs</h2></div>
+<div class="table-wrap"><table><tr><th>Picture</th><th>When</th><th>Started by</th><th>Result</th><th>What happened</th></tr>
+{% for c in checks %}<tr><td>{% if c.snapshot_path %}<a href="/media/gate/{{ c.id }}" target="_blank"><img class="thumb" src="/media/gate/{{ c.id }}" loading="lazy" alt="The picture it looked at"></a>{% endif %}</td>
+<td class="time">{{ c.ts|localtime('%d %b, %H:%M:%S') }}</td><td>{{ trigger_text.get(c.trigger, c.trigger) }}</td>
+<td><span class="badge {{ 'ok' if c.outcome in ('matched', 'opened') else c.outcome }}">{{ outcome_text.get(c.outcome, c.outcome) }}{% if c.person_name %}: {{ c.person_name }}{% endif %}</span></td>
+<td class="muted">{{ c.detail }}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">It hasn't run yet.</td></tr>{% endfor %}</table></div>
+<form method="post" action="/automations/{{ a.id }}/delete" data-confirm="Delete {{ a.name }}? Its address stops working.">{% include "_csrf.html" %}<button class="danger">Delete this automation</button></form>
+{% endif %}
+<script type="application/json" id="data">{{ data|tojson }}</script>
+<script>
+document.addEventListener('DOMContentLoaded',()=>{
+  const D=JSON.parse(document.getElementById('data').textContent),cam=document.getElementById('cam'),box=document.getElementById('regions'),pic=document.getElementById('pic');
+  let chosen=D.region?String(D.region):D.whole?'whole':'';
+  const rs=()=>D.cameras[cam.value].regions;
+  function draw(){const list=rs().filter(r=>r.kind!=='exclude');box.replaceChildren(...list.map(r=>chip(String(r.id),r.name)),chip('whole','Whole picture'));
+    const b=document.createElement('button');b.type='button';b.className='small secondary';b.textContent=list.length?'Draw or edit regions':'Draw a region';b.onclick=edit;box.append(b);show()}
+  function chip(v,t){const l=document.createElement('label'),i=document.createElement('input');Object.assign(i,{type:'radio',name:'region',value:v,checked:chosen===v,required:true});i.onchange=()=>{chosen=v;show()};l.append(i,t);return l}
+  const show=()=>Regions.preview(pic,cam.value,rs(),+chosen||0,D.cameras[cam.value].rotate);
+  function edit(){Regions.open(+cam.value,{region:+chosen||0,onSave(list,pick){D.cameras[cam.value].regions=list;if(pick&&pick.kind!=='exclude')chosen=String(pick.id);else if(!list.some(r=>String(r.id)===chosen))chosen='';draw()}})}
+  cam.onchange=()=>{chosen='';draw()};pic.onclick=edit;draw();
+  const all=document.querySelector('[name=who]'),ppl=[...document.querySelectorAll('[name=person_ids]')],sync=()=>ppl.forEach(p=>p.disabled=all.checked);all.onchange=sync;sync();
+  const m=document.getElementById('meth'),ai=()=>{document.getElementById('ai').hidden=document.getElementById('ainote').hidden=m.value==='local'};m.onchange=ai;ai();
+  const c=document.getElementById('copy');if(c)c.onclick=async()=>{const h=document.getElementById('hook');try{await navigator.clipboard.writeText(h.value)}catch{h.select();document.execCommand('copy')}c.textContent='Copied';setTimeout(()=>c.textContent='Copy',1600)};
+});
+</script>
+{% endif %}
+{% endblock %}
