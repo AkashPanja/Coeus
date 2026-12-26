@@ -260,7 +260,7 @@ def test_cancel_gives_the_disk_space_back(planned, db, settings):
 
 def test_missed_days_are_caught_up(db, settings, recordings):
     from zoneinfo import ZoneInfo
-    tz = ZoneInfo("Asia/Kolkata")
+    tz = ZoneInfo("Asia/Dubai")
     for d in (14, 15, 16, 17):
         make_segment(recordings, "C", datetime(2025, 5, d, 9, 0, 0))
     one_camera(db)
@@ -276,7 +276,7 @@ def test_missed_days_are_caught_up(db, settings, recordings):
 
 def test_unmounted_share_does_not_skip_the_day(db, settings, recordings):
     from zoneinfo import ZoneInfo
-    now = datetime(2025, 5, 17, 2, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    now = datetime(2025, 5, 17, 2, 0, tzinfo=ZoneInfo("Asia/Dubai"))
     one_camera(db)
     archive.plan_due(settings, now)
     db.expire_all()
@@ -289,4 +289,4 @@ def test_unmounted_share_does_not_skip_the_day(db, settings, recordings):
 def test_daily_run_uses_the_configured_time_zone(settings, db):
     from coeus.jobs.scheduler import build_scheduler
     trigger = build_scheduler(settings).get_job("archive-daily").trigger
-    assert str(trigger.timezone) == "Asia/Kolkata"
+    assert str(trigger.timezone) == "Asia/Dubai"

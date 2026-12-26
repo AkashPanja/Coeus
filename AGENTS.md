@@ -18,7 +18,7 @@ Read these first:
 Work happens on `ccr-26d76cd2-tnyw4t`:
 
 ```bash
-git clone -b ccr-26d76cd2-tnyw4t https://github.com/AkashPanja/Coeus.git
+git clone -b ccr-26d76cd2-tnyw4t https://github.com/AlexPanja/Coeus.git
 cd Coeus
 ```
 

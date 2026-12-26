@@ -7,7 +7,7 @@ import httpx
 from coeus.actions.engine import (ActionEngine, EventContext, RuleView, in_time_window, render,
                                   rule_matches, run_homeassistant, run_webhook)
 
-TZ = ZoneInfo("Asia/Kolkata")
+TZ = ZoneInfo("Asia/Dubai")
 
 
 def ev(**kw):

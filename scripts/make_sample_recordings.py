@@ -17,7 +17,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-IST = timezone(timedelta(hours=5, minutes=30))
+LOCAL = timezone(timedelta(hours=4))
 CAMERAS = ["Front Door", "Street", "Back Garden"]
 
 
@@ -32,7 +32,7 @@ def main() -> int:
     share = vol / "surveillance"
     for extra in (share / "@DetectionEvent", vol / "docker", vol / "photo"):
         extra.mkdir(parents=True, exist_ok=True)
-    day = (datetime.now(IST) - timedelta(days=1)).replace(hour=0, minute=27, second=34,
+    day = (datetime.now(LOCAL) - timedelta(days=1)).replace(hour=0, minute=27, second=34,
                                                            microsecond=0, tzinfo=None)
     for cam in CAMERAS:
         for i in range(6):  # six segments spread over yesterday
@@ -40,7 +40,7 @@ def main() -> int:
             half = f"{start:%Y%m%d}{'AM' if start.hour < 12 else 'PM'}"
             d = share / cam / half
             d.mkdir(parents=True, exist_ok=True)
-            epoch_ms = int(start.replace(tzinfo=IST).timestamp() * 1000)
+            epoch_ms = int(start.replace(tzinfo=LOCAL).timestamp() * 1000)
             out = d / f"{cam}-{start:%Y%m%d}-{start:%H%M%S}-{epoch_ms}-7.mp4"
             if not out.exists():
                 subprocess.run(["ffmpeg", "-v", "error", "-y",

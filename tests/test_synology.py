@@ -5,12 +5,12 @@ from coeus.recordings.synology import (list_camera_folders, parse_segment_name, 
 from tests.conftest import make_segment
 
 
-def test_parse_real_filename():
-    info = parse_segment_name("Front Door-20250516-122734-1747378654295-7.mp4")
+def test_parse_filename():
+    info = parse_segment_name("Front Door-20250516-122734-1747384054000-7.mp4")
     assert info["camera"] == "Front Door"
     assert info["local_start"] == datetime(2025, 5, 16, 12, 27, 34)
-    # epoch is UTC: 12:27:34 IST == 06:57:34 UTC
-    assert info["utc_start"].strftime("%H:%M:%S") == "06:57:34"
+    # epoch is UTC: 12:27:34 LOCAL == 08:27:34 UTC
+    assert info["utc_start"].strftime("%H:%M:%S") == "08:27:34"
     assert info["seq"] == 7
 
 

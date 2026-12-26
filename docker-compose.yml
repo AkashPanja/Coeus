@@ -8,8 +8,8 @@ services:
     ports:
       - "8765:8765"
     environment:
-      TZ: Asia/Kolkata
-      COEUS_TIMEZONE: Asia/Kolkata
+      TZ: Asia/Dubai
+      COEUS_TIMEZONE: Asia/Dubai
       COEUS_SECRET_KEY: ${COEUS_SECRET_KEY:?set a long random value in .env}
       COEUS_ADMIN_USER: admin
       COEUS_ADMIN_PASSWORD: ${COEUS_ADMIN_PASSWORD:-}

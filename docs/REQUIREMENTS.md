@@ -37,7 +37,7 @@ Assumption: "detect factory in it" in the brief means **detect faces in it**.
 | There is one folder per camera: `Front Door`, `Street`, `Back Garden`, `Garage`, and others. | A "camera library" is one folder under the share. The user picks which folders to archive. |
 | Some folders are not cameras: `@DetectionEvent`, `@SSRECMETA`, `node`, `automation`, `Phone`, `camera_app_videos`. | Skip names that start with `@`. Treat a folder as a camera only if it holds `YYYYMMDDAM`/`PM` subfolders or segment files that match the pattern below. |
 | Inside a camera there is one folder per half day: `20250516AM`, `20250516PM`, plus a `cam_settings.conf` file. | Find a day's segments in its two half-day folders. |
-| Segments are named `Front Door-20250516-122734-1747378654295-7.mp4`, which is `<camera>-<YYYYMMDD>-<HHMMSS>-<epoch ms>-<n>.mp4`. | Parse the name to get the local start time. The epoch in milliseconds is the exact instant; in the sample it shows the NAS runs at UTC+05:30. |
+| Segments are named `Front Door-20250516-122734-1747384054000-7.mp4`, which is `<camera>-<YYYYMMDD>-<HHMMSS>-<epoch ms>-<n>.mp4`. | Parse the name to get the local start time. The epoch in milliseconds is the exact instant; in the sample it shows the NAS runs at UTC+04:00. |
 | Each segment is about 30 minutes and 200–300 MB. | One camera produces about 48 segments and 11–14 GB per day. |
 | Home Assistant (`ha-backup`) and n8n (`automation`) already run on the NAS. | Home Assistant and generic webhooks (n8n) are the first action targets. |
 
@@ -159,7 +159,7 @@ Assumption: "detect factory in it" in the brief means **detect faces in it**.
 
 * FR-S1: A daily run at a configurable local time (default 01:30) queues the
   previous day for every camera with archiving on.
-* FR-S2: All times use the configured `TZ` (default `Asia/Kolkata`, as the
+* FR-S2: All times use the configured `TZ` (default `Asia/Dubai`, as the
   screenshots suggest).
 * FR-S3: At most one merge and one upload run at a time (configurable), so the
   NAS's disks and network are not saturated.
