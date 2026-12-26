@@ -32,7 +32,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings.ensure_dirs()
     init_engine(settings.db_url)
     secret_key = settings.secret_key
-    if secret_key == "change-me":
+    if secret_key.strip() in ("", "change-me", "replace-with-output-of-openssl-rand-hex-32"):
         secret_key = persistent_secret(settings.data_dir / "secret.key")
         log.warning("COEUS_SECRET_KEY is not set; using a random key kept in the data folder")
 

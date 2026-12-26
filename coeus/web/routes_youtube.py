@@ -211,8 +211,8 @@ def account_delete(request: Request, aid: int, user: User = Depends(admin_user),
         db.delete(acct)
         msg = f"Removed {acct.name}"
         if affected:
-            msg += (f". Archiving turned off for {', '.join(c.name for c in affected)}: "
-                    "choose another account for them.")
+            msg += (f". {', '.join(c.name for c in affected)} won't be backed up until you choose "
+                    "another account.")
         flash(request, msg)
     return redirect("/youtube")
 
@@ -253,6 +253,5 @@ def library_select(request: Request, path: str = Form(""), user: User = Depends(
         flash(request, str(err), "error")
         return redirect(f"/library?path={quote(path)}")
     ss.set_(db, "library.root", root)
-    flash(request, explanation + " Now choose a YouTube account for each camera you want "
-                                 "archived.")
+    flash(request, explanation + " Now add the cameras you want to see.")
     return redirect("/recordings")

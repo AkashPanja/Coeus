@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Quick check of a running Coeus: health, login page, webhook token handling.
-#   scripts/smoke_test.sh http://localhost:8765 [gate-token]
+# Quick check of a running Coeus: health, login, addresses of automations.
+#   scripts/smoke_test.sh http://localhost:8765 [address-token]
 set -u
 BASE="${1:-http://localhost:8765}"
 TOKEN="${2:-}"
@@ -10,14 +10,14 @@ check() { # name expected actual
 }
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 
-check "health endpoint"                 200 "$(code "$BASE/healthz")"
-check "login page"                      200 "$(code "$BASE/login")"
-check "dashboard needs login"           303 "$(code "$BASE/")"
-check "API needs login"                 401 "$(code "$BASE/api/status")"
-check "webhook rejects a wrong token"   404 "$(code -X POST "$BASE/api/hooks/gate/not-the-token")"
+check "health"                             200 "$(code "$BASE/healthz")"
+check "login or first-run page"            200 "$(code -L "$BASE/login")"
+check "wall needs a login"                 303 "$(code "$BASE/")"
+check "API needs a login"                  401 "$(code "$BASE/api/status")"
+check "automations reject a wrong address" 404 "$(code -X POST "$BASE/api/hooks/not-the-address")"
 if [ -n "$TOKEN" ]; then
-  echo "--- gate check (waits up to the watch window) ---"
-  curl -s -X POST "$BASE/api/hooks/gate/$TOKEN"; echo
+  echo "--- one automation (waits until it has looked) ---"
+  curl -s -X POST "$BASE/api/hooks/$TOKEN"; echo
 fi
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
