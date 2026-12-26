@@ -149,6 +149,8 @@ class Faces(F.SFaceBackend):
 import coeus.services as S
 S.SFaceBackend = Faces
 P.PersonDetector.detect = lambda self, im: []
+import coeus.automations as A
+A.LatestFrame.__call__ = lambda self: self.cap.read()[1]
 from coeus.main import create_app
 APP = None
 def start():
