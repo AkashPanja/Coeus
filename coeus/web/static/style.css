@@ -368,7 +368,7 @@ pre{background:var(--surface-2);border-radius:var(--radius-s);padding:14px;overf
 dialog.ask{border:0;border-radius:var(--radius);background:var(--surface-2);color:var(--ink);padding:22px;max-width:min(420px,calc(100vw - 32px))}
 dialog.ask::backdrop{background:rgba(0,0,0,.65)}dialog.ask p{margin:0 0 20px;font-size:15.5px}dialog.ask .actions{justify-content:flex-end}dialog.ask .secondary{background:var(--raised)}
 #regions,.card[id]{scroll-margin-top:16px}
-@media (max-width:820px){.save-bar{bottom:calc(66px + env(safe-area-inset-bottom,0px))}.filters>*{flex:1 1 calc(50% - 8px);min-width:0}.event-grid{grid-template-columns:1fr 1fr;gap:18px 10px}
+@media (max-width:820px){.save-bar{bottom:calc(52px + env(safe-area-inset-bottom,0px));padding-bottom:22px}.filters>*{flex:1 1 calc(50% - 8px);min-width:0}.event-grid{grid-template-columns:1fr 1fr;gap:18px 10px}
   .event>div{display:block}.event>div>*{display:block}.event>div .muted,.event p{font-size:13px}.event .shot .face{width:36px;height:36px}}
 
 /* ---- file pickers, scrollbars, day buttons ---- */
