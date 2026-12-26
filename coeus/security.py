@@ -30,10 +30,16 @@ def verify_password(password: str, hashed: str) -> bool:
 
 
 class LoginThrottle:
-    """Lock out a (ip, username) pair after N failures for `lock_seconds`."""
+    """Lock out a (ip, username) pair after N failures for `lock_seconds`.
 
-    def __init__(self, max_failures: int = 5, lock_seconds: int = 300):
+    The username is also counted across all addresses, because an address can be faked
+    (X-Forwarded-For) or changed.
+    """
+
+    def __init__(self, max_failures: int = 5, lock_seconds: int = 300,
+                 max_failures_any_ip: int = 20):
         self.max_failures = max_failures
+        self.max_failures_any_ip = max_failures_any_ip
         self.lock_seconds = lock_seconds
         self._fails: dict[str, list[float]] = {}
         self._lock = threading.Lock()
@@ -41,21 +47,29 @@ class LoginThrottle:
     def _key(self, ip: str, username: str) -> str:
         return f"{ip}|{username.lower()}"
 
-    def is_locked(self, ip: str, username: str) -> bool:
+    def _recent(self, key: str) -> int:
         now = time.monotonic()
+        fails = [t for t in self._fails.get(key, []) if now - t < self.lock_seconds]
+        if fails:
+            self._fails[key] = fails
+        else:
+            self._fails.pop(key, None)
+        return len(fails)
+
+    def is_locked(self, ip: str, username: str) -> bool:
         with self._lock:
-            fails = [t for t in self._fails.get(self._key(ip, username), [])
-                     if now - t < self.lock_seconds]
-            self._fails[self._key(ip, username)] = fails
-            return len(fails) >= self.max_failures
+            return (self._recent(self._key(ip, username)) >= self.max_failures
+                    or self._recent(self._key("*", username)) >= self.max_failures_any_ip)
 
     def fail(self, ip: str, username: str) -> None:
         with self._lock:
-            self._fails.setdefault(self._key(ip, username), []).append(time.monotonic())
+            for who in (ip, "*"):
+                self._fails.setdefault(self._key(who, username), []).append(time.monotonic())
 
     def reset(self, ip: str, username: str) -> None:
         with self._lock:
-            self._fails.pop(self._key(ip, username), None)
+            for who in (ip, "*"):
+                self._fails.pop(self._key(who, username), None)
 
 
 throttle = LoginThrottle()
@@ -70,16 +84,48 @@ def authenticate(db: Session, username: str, password: str) -> User | None:
     return user if verify_password(password, user.password_hash) else None
 
 
-def ensure_admin(db: Session, username: str, password: str) -> str | None:
-    """Create the bootstrap admin if no users exist. Returns a generated password if any."""
-    if db.scalar(select(User).limit(1)) is not None:
-        return None
-    generated = None
-    if not password:
-        password = generated = secrets.token_urlsafe(12)
-    db.add(User(username=username, password_hash=hash_password(password), is_admin=True))
+def new_session_key() -> str:
+    return secrets.token_urlsafe(24)
+
+
+def start_session(request: Request, user: User) -> None:
+    """Sign `user` in on this browser, dropping whatever the old session held."""
+    csrf = request.session.get("csrf")
+    request.session.clear()
+    request.session.update({"uid": user.id, "sk": user.session_key, "csrf": csrf})
+
+
+def ensure_session_keys(db: Session) -> None:
+    """Give users created before session keys existed one of their own."""
+    for user in db.scalars(select(User).where((User.session_key == "")
+                                              | User.session_key.is_(None))):
+        user.session_key = new_session_key()
+
+
+def persistent_secret(path) -> str:
+    """A random signing key kept in the data folder, for when COEUS_SECRET_KEY isn't set."""
+    if path.exists() and path.read_text().strip():
+        return path.read_text().strip()
+    key = secrets.token_hex(32)
+    path.touch(mode=0o600)
+    path.write_text(key)
+    return key
+
+
+def has_users(db: Session) -> bool:
+    return db.scalar(select(User.id).limit(1)) is not None
+
+
+def ensure_admin(db: Session, username: str, password: str) -> None:
+    """Create the first admin from the environment, if a password is set there.
+
+    Without one, the first visit shows the setup page instead (see routes_setup.py).
+    """
+    if not password or has_users(db):
+        return
+    db.add(User(username=username, password_hash=hash_password(password), is_admin=True,
+                session_key=new_session_key()))
     db.flush()
-    return generated
 
 
 # --- CSRF -----------------------------------------------------------------
@@ -117,8 +163,11 @@ class LoginRequired(Exception):
 def current_user(request: Request, db: Session = Depends(get_db, scope="function")) -> User:
     uid = request.session.get("uid")
     user = db.get(User, uid) if uid else None
+    if user is not None and not hmac.compare_digest(str(request.session.get("sk") or ""),
+                                                    user.session_key or "\0"):
+        user = None
     if user is None:
-        if request.url.path.startswith("/api/"):
+        if request.url.path.startswith(("/api/", "/media/")):
             raise HTTPException(status_code=401, detail="Not authenticated")
         raise LoginRequired()
     return user

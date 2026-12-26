@@ -9,22 +9,28 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from coeus import notify
 from coeus import settings_store as ss
 from coeus.actions.engine import ACTION_TYPES, EVENT_TYPES
 from coeus.db import get_db
 from coeus.jobs import archive
 from coeus.models import (ActionLog, ArchiveJob, Camera, Event, FaceSample, Person, Rule, User,
-                          YouTubeAccount, Zone)
+                          YouTubeAccount)
+from coeus.llm.providers import CATALOG
 from coeus.recordings.synology import list_camera_folders, summarize_days
+from coeus.recorder import folder_name
 from coeus.security import (admin_user, authenticate, current_user, hash_password, throttle,
-                            verify_password)
+                            new_session_key, start_session, verify_password)
 from coeus.services import rule_view
 from coeus.vision import faces as fr
+from coeus.web import routes_setup
 from coeus.web.common import flash, redirect, render
+from coeus.web.routes_regions import grab
 from coeus.youtube import uploader as yt
 
 router = APIRouter()
@@ -50,6 +56,18 @@ def accounts_of(db: Session) -> list[YouTubeAccount]:
     return list(db.scalars(select(YouTubeAccount).order_by(YouTubeAccount.name)))
 
 
+def visible_cameras(db: Session, user: User) -> list[Camera]:
+    return [c for c in db.scalars(select(Camera).order_by(Camera.name)) if user.can_see(c.id)]
+
+
+def visible_events(user: User):
+    """Events of the cameras this user may see (events of deleted cameras: full access only)."""
+    q = select(Event)
+    if not (user.is_admin or user.all_cameras):
+        q = q.where(Event.camera_id.in_(user.camera_ids or []))
+    return q
+
+
 def _bg(fn, *args) -> None:
     threading.Thread(target=fn, args=args, daemon=True).start()
 
@@ -58,6 +76,8 @@ def _bg(fn, *args) -> None:
 
 @router.get("/login")
 def login_page(request: Request, next: str = "/"):
+    if routes_setup.needed():
+        return redirect("/setup")
     return render(request, "login.html", next=_safe_next(next), user=None)
 
 
@@ -74,9 +94,8 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
         return render(request, "login.html", next=next, user=None,
                       error="Invalid username or password.")
     throttle.reset(ip, username)
-    csrf = request.session.get("csrf")
-    request.session.clear()
-    request.session.update({"uid": user.id, "csrf": csrf})
+    user.last_login_at = datetime.now(timezone.utc)
+    start_session(request, user)
     return redirect(_safe_next(next))
 
 
@@ -88,8 +107,8 @@ def logout(request: Request):
 
 # --- Dashboard ----------------------------------------------------------------
 
-@router.get("/")
-def dashboard(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db, scope="function")):
+@router.get("/system")
+def dashboard(request: Request, user: User = Depends(admin_user), db: Session = Depends(get_db, scope="function")):
     request.state.user = user
     runtime = rt(request)
     cams = db.scalars(select(Camera).order_by(Camera.name)).all()
@@ -106,14 +125,9 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
         disk = shutil.disk_usage(s.data_dir)
     except OSError:
         pass
-    from coeus.models import GateCheck
-    gate_cfg = runtime.gate.config()
     live = next((c for c in cams if c.monitor_enabled), None)
     return render(request, "dashboard.html", cams=cams, statuses=statuses, events=events,
-                  gate_cfg=gate_cfg, live=live,
-                  gate_cam=db.get(Camera, gate_cfg.camera_id) if gate_cfg.camera_id else None,
-                  gate_checks=db.scalars(select(GateCheck).order_by(GateCheck.ts.desc())
-                                         .limit(6)).all(),
+                  live=live,
                   job_counts=job_counts, accounts=accounts, quotas=quotas, disk=disk,
                   people=db.scalar(select(func.count()).select_from(Person)))
 
@@ -136,7 +150,7 @@ def cameras(request: Request, user: User = Depends(admin_user), db: Session = De
 
 @router.get("/cameras/new")
 @router.get("/cameras/{cam_id}/edit")
-def camera_form(request: Request, cam_id: int | None = None, folder: str = "",
+def camera_form(request: Request, cam_id: int | None = None, folder: str = "", source: str = "",
                 user: User = Depends(admin_user), db: Session = Depends(get_db, scope="function")):
     request.state.user = user
     cam = db.get(Camera, cam_id) if cam_id else Camera(name=folder, recording_folder=folder,
@@ -144,7 +158,9 @@ def camera_form(request: Request, cam_id: int | None = None, folder: str = "",
                                                        "(part {part}/{parts})",
                                                        yt_privacy="private", face_mode="local",
                                                        detect_fps=5.0, cooldown_s=30,
-                                                       onvif_port=80)
+                                                       onvif_port=80, rotate=0, source=(
+                                                           "coeus" if source == "coeus"
+                                                           else "folder"))
     if cam is None:
         raise HTTPException(404)
     folders = list_camera_folders(lib_root(request, db))
@@ -165,6 +181,9 @@ async def camera_save(request: Request, user: User = Depends(admin_user),
     if form.get("onvif_password"):
         cam.onvif_password = str(form.get("onvif_password"))
     cam.onvif_port = int(form.get("onvif_port") or 80)
+    turn = str(form.get("rotate") or "0")
+    cam.rotate = int(turn) if turn in ("90", "180", "270") else 0
+    cam.source = "coeus" if form.get("source") == "coeus" else "folder"
     cam.detect_fps = max(0.5, min(15.0, float(form.get("detect_fps") or 5)))
     cam.cooldown_s = max(0, int(form.get("cooldown_s") or 30))
     cam.monitor_enabled = form.get("monitor_enabled") == "on"
@@ -175,6 +194,15 @@ async def camera_save(request: Request, user: User = Depends(admin_user),
     if not cam.name:
         flash(request, "Name is required", "error")
         return redirect("/cameras/new")
+    if cam.source == "coeus":
+        if not cam.rtsp_url:
+            flash(request, "To let Coeus record, add the camera's stream address", "error")
+            db.rollback()
+            return redirect(f"/cameras/{cam_id}/edit" if cam_id else "/cameras/new")
+        # The folder keeps its first name, so renaming a camera doesn't hide its recordings.
+        own = settings_of(request).own_recordings_dir
+        if not cam.recording_folder or not (own / cam.recording_folder).is_dir():
+            cam.recording_folder = folder_name(cam.name)
     cam.yt_privacy = "private"  # archives are always private
     if not cam_id:
         db.add(cam)
@@ -261,70 +289,18 @@ def camera_test_stream(url: str = Form(...), user: User = Depends(admin_user)):
 @router.get("/cameras/{cam_id}/snapshot.jpg")
 def camera_snapshot(request: Request, cam_id: int, user: User = Depends(current_user),
                     db: Session = Depends(get_db, scope="function")):
+    if not user.can_see(cam_id):
+        raise HTTPException(404)
     mon = rt(request).monitors.get(cam_id)
     data = mon.latest_jpeg() if mon else None
     if data is None:
         cam = db.get(Camera, cam_id)
         url = (cam.rtsp_url or cam.sub_rtsp_url) if cam else ""
         if url:
-            data = _grab_one(url)
+            data = grab(url, settings_of(request).ffmpeg)
     if data is None:
         raise HTTPException(404, "No snapshot available")
     return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
-
-
-def _grab_one(url: str) -> bytes | None:
-    import cv2
-    cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG)
-    try:
-        for _ in range(10):
-            ok, frame = cap.read()
-            if ok and frame is not None:
-                ok, buf = cv2.imencode(".jpg", frame)
-                return buf.tobytes() if ok else None
-    finally:
-        cap.release()
-    return None
-
-
-@router.get("/cameras/{cam_id}/zones")
-def zones_page(request: Request, cam_id: int, user: User = Depends(admin_user),
-               db: Session = Depends(get_db, scope="function")):
-    request.state.user = user
-    cam = db.get(Camera, cam_id)
-    if cam is None:
-        raise HTTPException(404)
-    zones = [{"name": z.name, "kind": z.kind, "points": z.points,
-              "min_motion_ratio": z.min_motion_ratio} for z in cam.zones]
-    return render(request, "zones.html", cam=cam, zones_json=json.dumps(zones))
-
-
-@router.post("/cameras/{cam_id}/zones")
-async def zones_save(request: Request, cam_id: int, user: User = Depends(admin_user),
-                     db: Session = Depends(get_db, scope="function")):
-    cam = db.get(Camera, cam_id)
-    if cam is None:
-        raise HTTPException(404)
-    payload = await request.json()
-    cam.zones.clear()
-    db.flush()
-    seen = set()
-    for z in payload.get("zones", []):
-        name = str(z.get("name", "")).strip()[:64] or f"zone{len(seen) + 1}"
-        if name in seen:
-            continue
-        seen.add(name)
-        pts = [[min(1.0, max(0.0, float(x))), min(1.0, max(0.0, float(y)))]
-               for x, y in z.get("points", [])][:64]
-        if len(pts) < 3:
-            continue
-        cam.zones.append(Zone(name=name, kind="exclude" if z.get("kind") == "exclude"
-                              else "include", points=pts,
-                              min_motion_ratio=max(0.0005, min(1.0, float(
-                                  z.get("min_motion_ratio", 0.01))))))
-    db.flush()
-    rt(request).sync_monitors()
-    return JSONResponse({"ok": True, "count": len(cam.zones)})
 
 
 # --- Recordings & archive jobs ----------------------------------------------------
@@ -333,7 +309,9 @@ async def zones_save(request: Request, cam_id: int, user: User = Depends(admin_u
 def recordings(request: Request, user: User = Depends(admin_user), db: Session = Depends(get_db, scope="function")):
     request.state.user = user
     root = lib_root(request, db)
-    folders = list_camera_folders(root)
+    own = [c.recording_folder for c in db.scalars(select(Camera).where(
+        Camera.source == "coeus").order_by(Camera.name)) if c.recording_folder]
+    folders = own + [f for f in list_camera_folders(root) if f not in own]
     linked = {c.recording_folder: c for c in db.scalars(select(Camera))
               if c.recording_folder}
     return render(request, "recordings.html", folders=folders, linked=linked, root=root,
@@ -350,17 +328,14 @@ def recording_add_camera(request: Request, folder: str, yt_account_id: str = For
         flash(request, f"“{folder}” already has a camera", "error")
         return redirect("/recordings")
     acct = db.get(YouTubeAccount, int(yt_account_id)) if yt_account_id.isdigit() else None
-    if acct is None:
-        flash(request, f"Choose which YouTube account “{folder}” should upload to"
-              + ("" if accounts_of(db) else " — add one first") + ".", "error")
-        return redirect("/recordings" if accounts_of(db) else "/youtube/new?next=/recordings")
     name = folder
     if db.scalar(select(Camera).where(Camera.name == name)):
         name = f"{folder} (recordings)"
-    db.add(Camera(name=name, recording_folder=folder, archive_enabled=True,
-                  yt_account_id=acct.id))
-    flash(request, f"Added “{folder}”: archived daily to {acct.name}"
-          + ("" if acct.connected else " (account not connected yet!)"))
+    db.add(Camera(name=name, recording_folder=folder, archive_enabled=acct is not None,
+                  yt_account_id=acct.id if acct else None))
+    flash(request, f"{name} is on the wall now" + (
+        f" and backed up every night to {acct.name}" if acct else "") + (
+        "" if acct is None or acct.connected else ", once that account is connected") + ".")
     return redirect("/recordings")
 
 
@@ -368,7 +343,7 @@ def recording_add_camera(request: Request, folder: str, yt_account_id: str = For
 def recording_days(request: Request, folder: str, user: User = Depends(admin_user),
                    db: Session = Depends(get_db, scope="function")):
     request.state.user = user
-    root = lib_root(request, db)
+    root = archive.root_for(db, settings_of(request), folder)
     if folder not in list_camera_folders(root):
         raise HTTPException(404)
     days = summarize_days(root, folder,
@@ -384,7 +359,7 @@ def recording_days(request: Request, folder: str, user: User = Depends(admin_use
 def archive_day(request: Request, folder: str, day: str, replan: str = Form(""),
                 user: User = Depends(admin_user), db: Session = Depends(get_db, scope="function")):
     s = settings_of(request)
-    if folder not in list_camera_folders(lib_root(request, db)):
+    if folder not in list_camera_folders(archive.root_for(db, s, folder)):
         raise HTTPException(404)
     cam = db.scalar(select(Camera).where(Camera.recording_folder == folder))
     if cam is None or cam.yt_account_id is None:
@@ -392,6 +367,8 @@ def archive_day(request: Request, folder: str, day: str, replan: str = Form(""),
         return redirect("/recordings")
     try:
         d = date.fromisoformat(day)
+        if d >= rt(request).now_local().date():
+            raise ValueError("That day isn't over yet. It is uploaded after midnight, all of it.")
         jobs = archive.plan_day(db, s, folder, d, replace=bool(replan))
     except ValueError as err:
         flash(request, str(err), "error")
@@ -419,7 +396,7 @@ def job_retry(request: Request, job_id: int, user: User = Depends(admin_user),
     if job and job.status in ("failed", "cancelled", "merged"):
         merged_ok = job.output_path and Path(job.output_path).exists()
         job.status = "merged" if merged_ok else "pending"
-        job.error = ""
+        job.error, job.failures, job.next_try_at = "", 0, None
         db.commit()
         _bg(archive.run_worker, settings_of(request))
     return redirect("/jobs")
@@ -430,7 +407,7 @@ def job_cancel(request: Request, job_id: int, user: User = Depends(admin_user),
                db: Session = Depends(get_db, scope="function")):
     job = db.get(ArchiveJob, job_id)
     if job and job.status in ("pending", "merged", "failed"):
-        job.status = "cancelled"
+        archive.cancel_job(db, job)
     return redirect("/jobs")
 
 
@@ -542,7 +519,7 @@ def person_delete(request: Request, pid: int, user: User = Depends(admin_user),
 
 
 @router.get("/media/faces/{sid}")
-def face_image(sid: int, user: User = Depends(current_user), db: Session = Depends(get_db, scope="function")):
+def face_image(sid: int, user: User = Depends(admin_user), db: Session = Depends(get_db, scope="function")):
     s = db.get(FaceSample, sid)
     if s is None or not Path(s.image_path).exists():
         raise HTTPException(404)
@@ -551,26 +528,7 @@ def face_image(sid: int, user: User = Depends(current_user), db: Session = Depen
 
 # --- Rules --------------------------------------------------------------------
 
-ACTION_EXAMPLES = {
-    "webhook": {"type": "webhook", "method": "POST", "url": "http://192.168.1.10:5678/webhook/coeus",
-                "headers": {"Content-Type": "application/json"},
-                "body": {"event": "{event_type}", "person": "{person}", "camera": "{camera}",
-                         "zone": "{zone}", "time": "{time}", "snapshot": "{snapshot_url}"}},
-    "homeassistant": {"type": "homeassistant", "mode": "service",
-                      "service": "notify.mobile_app_phone",
-                      "data": {"title": "{camera}", "message": "{person} at {zone} ({time})"}},
-    "homeassistant_event": {"type": "homeassistant", "mode": "event", "event_type": "coeus_event"},
-    "llm_describe": {"type": "llm_describe"},
-}
-
-
-@router.get("/rules")
-def rules(request: Request, user: User = Depends(admin_user), db: Session = Depends(get_db, scope="function")):
-    request.state.user = user
-    rows = db.scalars(select(Rule).order_by(Rule.name)).all()
-    cams = {c.id: c.name for c in db.scalars(select(Camera))}
-    people = {p.id: p.name for p in db.scalars(select(Person))}
-    return render(request, "rules.html", rules=rows, cams=cams, people=people)
+NEW_ALERT_ACTION = {"type": "webhook", "method": "POST", "url": ""}
 
 
 @router.get("/rules/new")
@@ -581,16 +539,16 @@ def rule_form(request: Request, rid: int | None = None, user: User = Depends(adm
     rule = db.get(Rule, rid) if rid else Rule(name="", enabled=True, event_types=["face_known"],
                                               camera_ids=[], zone_names=[], person_ids=[],
                                               days=[], cooldown_s=60, time_start="", time_end="",
-                                              actions=[ACTION_EXAMPLES["homeassistant"]])
+                                              actions=[dict(NEW_ALERT_ACTION)])
     if rule is None:
         raise HTTPException(404)
     cams = db.scalars(select(Camera).order_by(Camera.name)).all()
-    zone_names = sorted({z.name for c in cams for z in c.zones} | {"full"})
+    zone_names = sorted({z.name for c in cams for z in c.zones if z.kind != "exclude"}
+                        | set(rule.zone_names or []))
     return render(request, "rule_form.html", rule=rule, cams=cams, zone_names=zone_names,
                   people=db.scalars(select(Person).order_by(Person.name)).all(),
                   event_types=EVENT_TYPES, action_types=ACTION_TYPES,
-                  actions_json=json.dumps(rule.actions or [], indent=2),
-                  examples_json=json.dumps(ACTION_EXAMPLES))
+                  data={"actions": rule.actions or []})
 
 
 @router.post("/rules/save")
@@ -606,7 +564,7 @@ async def rule_save(request: Request, user: User = Depends(admin_user),
         if not isinstance(actions, list) or not all(isinstance(a, dict) for a in actions):
             raise ValueError("actions must be a JSON list of objects")
     except ValueError as err:
-        flash(request, f"Invalid actions JSON: {err}", "error")
+        flash(request, f"Not saved. The actions could not be read: {err}", "error")
         return redirect(f"/rules/{rid}/edit" if rid else "/rules/new")
     rule.name = str(form.get("name") or "Rule").strip()[:128]
     rule.enabled = form.get("enabled") == "on"
@@ -623,7 +581,7 @@ async def rule_save(request: Request, user: User = Depends(admin_user),
         db.add(rule)
     db.flush()
     flash(request, f"Saved rule {rule.name}")
-    return redirect("/rules")
+    return redirect("/automations")
 
 
 @router.post("/rules/{rid}/delete")
@@ -632,7 +590,7 @@ def rule_delete(request: Request, rid: int, user: User = Depends(admin_user),
     r = db.get(Rule, rid)
     if r:
         db.delete(r)
-    return redirect("/rules")
+    return redirect("/automations")
 
 
 @router.post("/rules/{rid}/test")
@@ -651,7 +609,7 @@ def rule_test(request: Request, rid: int, user: User = Depends(admin_user),
     results = runtime.actions.run_rule(rule_view(r), ctx)
     msg = "; ".join(f"{'OK' if x.ok else 'FAIL'}: {x.detail[:150]}" for x in results) or "no actions"
     flash(request, f"Test of '{r.name}': {msg}", "ok" if all(x.ok for x in results) else "error")
-    return redirect("/rules")
+    return redirect("/automations")
 
 
 # --- Events -------------------------------------------------------------------
@@ -661,7 +619,7 @@ def events(request: Request, camera: int | None = None, person: int | None = Non
            type: str = "", day: str = "", page: int = 1,
            user: User = Depends(current_user), db: Session = Depends(get_db, scope="function")):
     request.state.user = user
-    q = select(Event)
+    q = visible_events(user)
     if camera:
         q = q.where(Event.camera_id == camera)
     if person:
@@ -683,7 +641,7 @@ def events(request: Request, camera: int | None = None, person: int | None = Non
         for lg in db.scalars(select(ActionLog).where(ActionLog.event_id.in_([e.id for e in rows]))):
             logs.setdefault(lg.event_id, []).append(lg)
     return render(request, "events.html", events=rows, logs=logs, page=page, per=per,
-                  cams=db.scalars(select(Camera).order_by(Camera.name)).all(),
+                  cams=visible_cameras(db, user),
                   people=db.scalars(select(Person).order_by(Person.name)).all(),
                   event_types=EVENT_TYPES,
                   f={"camera": camera, "person": person, "type": type, "day": day})
@@ -694,7 +652,7 @@ def event_image(eid: int, kind: str, user: User = Depends(current_user),
                 db: Session = Depends(get_db, scope="function")):
     ev = db.get(Event, eid)
     path = (ev.snapshot_path if kind == "snapshot" else ev.face_path) if ev else ""
-    if not path or not Path(path).exists():
+    if not path or not user.can_see(ev.camera_id) or not Path(path).exists():
         raise HTTPException(404)
     return FileResponse(path, media_type="image/jpeg")
 
@@ -717,10 +675,12 @@ EDITABLE = {
     "archive.split_on_gaps": bool, "archive.keep_merged": str, "archive.settle_minutes": float,
     "youtube.category_id": str,
     "faces.threshold": float, "faces.dedupe_seconds": float,
-    "llm.provider": str, "llm.model": str, "llm.base_url": str, "llm.max_calls_per_hour": int,
-    "ha.url": str, "events.retention_days": int, "live.max_cameras": int,
+    "llm.max_calls_per_hour": int,
+    "ha.url": str, "mail.host": str, "mail.port": int, "mail.security": str, "mail.user": str,
+    "mail.from": str, "mail.to": str, "events.retention_days": int, "live.max_cameras": int,
+    "recorder.keep_days": int,
 }
-SECRET_FIELDS = ("llm.api_key", "ha.token")
+SECRET_FIELDS = ("ha.token", "mail.password")
 
 
 @router.get("/settings")
@@ -729,9 +689,43 @@ def settings_page(request: Request, user: User = Depends(admin_user),
     request.state.user = user
     values = {k: ss.get(db, k) for k in ss.DEFAULTS}
     masked = {k: ss.mask(values.get(k)) for k in SECRET_FIELDS}
-    return render(request, "settings.html", v=values, masked=masked,
+    provider, current = ss.llm_choice(values)
+    ai = {name: {**(values["llm.configs"].get(name) or {}), "entry": entry}
+          for name, entry in CATALOG.items()}
+    if provider in ai:
+        ai[provider].update(current)
+    for conf in ai.values():
+        conf["key_shown"] = ss.mask(conf.pop("api_key", ""))
+    return render(request, "settings.html", v=values, masked=masked, ai=ai, provider=provider,
                   tz=settings_of(request).timezone, accounts=accounts_of(db),
                   library_path=lib_root(request, db))
+
+
+def _save_ai(db: Session, form) -> None:
+    """Each provider keeps its own model, address and key, so switching loses nothing."""
+    if "ai_provider" not in form:
+        return
+    before, current = ss.llm_choice({k: ss.get(db, k) for k in ss.DEFAULTS})
+    configs = {**(ss.get(db, "llm.configs") or {})}
+    if before in CATALOG:
+        configs.setdefault(before, dict(current))
+    for name in CATALOG:
+        conf = dict(configs.get(name) or {})
+        for field in ("model", "base_url"):
+            if f"ai_{name}_{field}" in form:
+                conf[field] = str(form.get(f"ai_{name}_{field}")).strip()[:300]
+        key = str(form.get(f"ai_{name}_key") or "").strip()
+        if form.get(f"ai_{name}_forget") == "on":
+            conf["api_key"] = ""
+        elif key:
+            conf["api_key"] = key
+        if any(conf.values()) or name in configs:
+            configs[name] = conf
+    chosen = str(form.get("ai_provider"))
+    ss.set_(db, "llm.provider", chosen if chosen in CATALOG else "none")
+    if chosen in CATALOG:
+        configs.setdefault(chosen, {})
+    ss.set_(db, "llm.configs", configs)
 
 
 @router.post("/settings")
@@ -751,6 +745,7 @@ async def settings_save(request: Request, user: User = Depends(admin_user),
         except ValueError:
             flash(request, f"Invalid value for {key}", "error")
             return redirect("/settings")
+    _save_ai(db, form)
     for key in SECRET_FIELDS:
         field = key.replace(".", "__")
         raw = str(form.get(field) or "").strip()
@@ -772,44 +767,61 @@ async def settings_save(request: Request, user: User = Depends(admin_user),
         reschedule_daily(sched, at)
     rt(request).invalidate_config()
     rt(request).sync_monitors()
+    then = str(form.get("then") or "")
+    if then in ("mail", "ai", "ha"):
+        # The tests ask other servers and may take a while, so they run off the event loop.
+        ok, said = await run_in_threadpool(TESTS[then], request)
+        flash(request, f"Saved. {said}", "ok" if ok else "error")
+        return redirect(f"/settings#{then}")
     flash(request, "Settings saved")
     return redirect("/settings")
 
 
-@router.post("/settings/test/ha")
-def test_ha(request: Request, user: User = Depends(admin_user), db: Session = Depends(get_db, scope="function")):
+def _try_ha(request: Request) -> tuple[bool, str]:
     import httpx
-    url, token = ss.get(db, "ha.url"), ss.get(db, "ha.token")
+    conf = rt(request)._config()
+    if not conf["ha.url"] or not conf["ha.token"]:
+        return False, "Home Assistant needs an address and a token."
     try:
-        r = httpx.get(f"{url.rstrip('/')}/api/", headers={"Authorization": f"Bearer {token}"},
-                      timeout=8)
-        ok = r.status_code == 200
-        flash(request, f"Home Assistant: HTTP {r.status_code} {r.text[:120]}",
-              "ok" if ok else "error")
+        r = httpx.get(f"{conf['ha.url'].rstrip('/')}/api/", timeout=8,
+                      headers={"Authorization": f"Bearer {conf['ha.token']}"})
     except Exception as err:  # noqa: BLE001
-        flash(request, f"Home Assistant unreachable: {err}", "error")
-    return redirect("/settings#ha")
+        return False, f"Home Assistant can't be reached: {err}"
+    if r.status_code == 401:
+        return False, "Home Assistant doesn't accept this token."
+    return (True, "Home Assistant answered.") if r.status_code == 200 else (
+        False, f"Home Assistant answered with an error (HTTP {r.status_code}).")
 
 
-@router.post("/settings/test/llm")
-def test_llm(request: Request, user: User = Depends(admin_user)):
-    runtime = rt(request)
-    runtime.invalidate_config()
-    provider = runtime.llm()
+def _try_mail(request: Request) -> tuple[bool, str]:
+    cfg = notify.mail_config()
+    if not notify.is_configured(cfg):
+        return False, "Fill in the mail server and who gets the emails."
+    try:
+        notify.send(cfg, "Coeus: test email", "This is a test. Failure emails will arrive here.")
+    except Exception as err:  # noqa: BLE001
+        return False, f"The mail server refused: {err}"
+    return True, f"A test email is on its way to {cfg['to']}."
+
+
+def _try_ai(request: Request) -> tuple[bool, str]:
+    provider = rt(request).llm()
     if provider is None:
-        flash(request, "No LLM provider selected", "error")
-        return redirect("/settings#llm")
+        return False, "Choose an AI provider, and fill in its address and model where asked."
     import cv2
     import numpy as np
     img = np.full((240, 320, 3), 200, np.uint8)
     cv2.rectangle(img, (110, 60), (210, 200), (40, 40, 160), -1)
     ok, buf = cv2.imencode(".jpg", img)
+    label = f"{CATALOG[provider.name].label} ({provider.model})"
     try:
         text = provider.describe(buf.tobytes(), "test", "test")
-        flash(request, f"{provider.name}/{provider.model}: {text[:200]}")
     except Exception as err:  # noqa: BLE001
-        flash(request, f"LLM test failed: {err}", "error")
-    return redirect("/settings#llm")
+        return False, f"{label} didn't work: {err}"
+    return True, f"{label} looked at a test picture and said: {text[:200]}"
+
+
+TESTS = {"ha": _try_ha, "mail": _try_mail, "ai": _try_ai}
 
 
 # --- Users --------------------------------------------------------------------
@@ -819,22 +831,82 @@ def users_page(request: Request, user: User = Depends(current_user),
                db: Session = Depends(get_db, scope="function")):
     request.state.user = user
     users = db.scalars(select(User).order_by(User.username)).all() if user.is_admin else [user]
-    return render(request, "users.html", users=users)
+    return render(request, "users.html", users=users,
+                  cams=db.scalars(select(Camera).order_by(Camera.name)).all()
+                  if user.is_admin else [])
+
+
+def _apply_access(target: User, form) -> None:
+    """Role and camera access from the user form."""
+    target.is_admin = form.get("role") == "admin"
+    target.all_cameras = target.is_admin or form.get("cameras") != "some"
+    target.camera_ids = [] if target.all_cameras else sorted(
+        int(x) for x in form.getlist("camera_ids") if str(x).isdigit())
 
 
 @router.post("/users")
-def user_create(request: Request, username: str = Form(...), password: str = Form(...),
-                is_admin: str = Form(""), user: User = Depends(admin_user),
-                db: Session = Depends(get_db, scope="function")):
-    username = username.strip()
+async def user_create(request: Request, user: User = Depends(admin_user),
+                      db: Session = Depends(get_db, scope="function")):
+    form = await request.form()
+    username = str(form.get("username") or "").strip()[:64]
+    password = str(form.get("password") or "")
     if len(password) < 8 or not username:
         flash(request, "Username required and password must be at least 8 characters", "error")
     elif db.scalar(select(User).where(User.username == username)):
         flash(request, "User already exists", "error")
     else:
-        db.add(User(username=username, password_hash=hash_password(password),
-                    is_admin=is_admin == "on"))
+        new = User(username=username, password_hash=hash_password(password),
+                   session_key=new_session_key())
+        _apply_access(new, form)
+        db.add(new)
         flash(request, f"Created user {username}")
+    return redirect("/users")
+
+
+@router.post("/users/{uid}/access")
+async def user_access(request: Request, uid: int, user: User = Depends(admin_user),
+                      db: Session = Depends(get_db, scope="function")):
+    """Change what someone may see and do. You can't change your own role, so there is always
+    at least one admin."""
+    form = await request.form()
+    u = db.get(User, uid)
+    if u is None:
+        raise HTTPException(404)
+    if u.id == user.id:
+        flash(request, "You can't change your own role. Ask another admin.", "error")
+    else:
+        _apply_access(u, form)
+        flash(request, f"Saved access for {u.username}")
+    return redirect("/users")
+
+
+@router.post("/users/{uid}/password")
+def user_reset_password(request: Request, uid: int, password: str = Form(...),
+                        user: User = Depends(admin_user),
+                        db: Session = Depends(get_db, scope="function")):
+    u = db.get(User, uid)
+    if u is None:
+        raise HTTPException(404)
+    if len(password) < 8:
+        flash(request, "The password must be at least 8 characters", "error")
+    else:
+        u.password_hash, u.session_key = hash_password(password), new_session_key()
+        if u.id == user.id:
+            start_session(request, u)
+        flash(request, f"New password set for {u.username}, who is signed out everywhere")
+    return redirect("/users")
+
+
+@router.post("/users/{uid}/sign-out")
+def user_sign_out(request: Request, uid: int, user: User = Depends(admin_user),
+                  db: Session = Depends(get_db, scope="function")):
+    u = db.get(User, uid)
+    if u is None:
+        raise HTTPException(404)
+    u.session_key = new_session_key()
+    if u.id == user.id:
+        start_session(request, u)
+    flash(request, f"Signed {u.username} out on every {'other ' if u.id == user.id else ''}device")
     return redirect("/users")
 
 
@@ -859,8 +931,9 @@ def change_password(request: Request, current: str = Form(...), new: str = Form(
     elif len(new) < 8:
         flash(request, "New password must be at least 8 characters", "error")
     else:
-        u.password_hash = hash_password(new)
-        flash(request, "Password changed")
+        u.password_hash, u.session_key = hash_password(new), new_session_key()
+        start_session(request, u)
+        flash(request, "Password changed. Your other devices are signed out.")
     return redirect("/users")
 
 
@@ -872,4 +945,4 @@ def api_status(request: Request, user: User = Depends(current_user)):
     return {cid: {"state": m.status.state, "error": m.status.error,
                   "fps": round(m.status.fps, 1), "last_frame_at": m.status.last_frame_at,
                   "last_event_at": m.status.last_event_at}
-            for cid, m in runtime.monitors.monitors.items()}
+            for cid, m in runtime.monitors.monitors.items() if user.can_see(cid)}

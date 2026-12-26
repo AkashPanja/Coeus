@@ -1,4 +1,4 @@
-# Synology: Container Manager -> Project -> Create, point it at a folder containing this file.
+# Your own values go in a file called .env next to this one: copy .env.example.
 services:
   coeus:
     build: .
@@ -6,21 +6,15 @@ services:
     container_name: coeus
     restart: unless-stopped
     ports:
-      - "8765:8765"
+      - "${PORT:-8765}:8765"
     environment:
-      TZ: Asia/Kolkata
-      COEUS_TIMEZONE: Asia/Kolkata
-      COEUS_SECRET_KEY: ${COEUS_SECRET_KEY:?set a long random value in .env}
-      COEUS_ADMIN_USER: admin
+      TZ: ${TZ:?Set TZ in .env to your time zone, for example Europe/Berlin}
+      COEUS_SECRET_KEY: ${COEUS_SECRET_KEY:-}
+      COEUS_ADMIN_USER: ${COEUS_ADMIN_USER:-admin}
       COEUS_ADMIN_PASSWORD: ${COEUS_ADMIN_PASSWORD:-}
-      # Used to build snapshot links in notifications:
-      COEUS_PUBLIC_URL: ${COEUS_PUBLIC_URL:-http://192.168.1.10:8765}
+      COEUS_PUBLIC_URL: ${COEUS_PUBLIC_URL:-}
     volumes:
-      # Surveillance Station recordings, read-only. You may mount a parent folder
-      # (e.g. /volume1:/recordings:ro) and pick the recordings folder in the UI.
-      - /volume1/surveillance:/recordings:ro
-      # Database, face photos, event snapshots, merged videos (needs ~15 GB free per camera/day).
-      - /volume1/docker/coeus:/data
-    # Optional: Intel Quick Sync for future re-encoding features.
-    # devices:
-    #   - /dev/dri:/dev/dri
+      # Surveillance Station's recordings, read-only: Coeus never changes them.
+      - ${RECORDINGS_PATH:-/volume1/surveillance}:/recordings:ro
+      # Everything Coeus keeps: database, face photos, event pictures, its own recordings.
+      - ${DATA_PATH:-/volume1/docker/coeus}:/data

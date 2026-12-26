@@ -26,7 +26,11 @@ class QuotaExceeded(Exception):
 
 
 class NotConnected(Exception):
-    pass
+    """The account has no working sign-in; it has to be connected again."""
+
+
+class GaveUp(Exception):
+    """The connection kept failing; the upload can continue later where it stopped."""
 
 
 # --- OAuth --------------------------------------------------------------------
@@ -78,13 +82,19 @@ def finish_authorization(client_config: dict, code_verifier: str, pasted: str) -
 def build_service(credentials_info: dict | None, on_refresh: Callable[[dict], None] | None = None):
     if not credentials_info:
         raise NotConnected("YouTube account is not connected")
+    from google.auth.exceptions import RefreshError
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
     from googleapiclient.discovery import build
 
     creds = Credentials.from_authorized_user_info(credentials_info, SCOPES)
     if not creds.valid:
-        creds.refresh(Request())
+        try:
+            creds.refresh(Request())
+        except RefreshError as err:
+            if getattr(err, "retryable", False):
+                raise GaveUp(str(err)) from err
+            raise NotConnected(str(err)) from err
         if on_refresh:
             on_refresh(json.loads(creds.to_json()))
     return build("youtube", "v3", credentials=creds, cache_discovery=False)
@@ -185,7 +195,7 @@ def upload_video(service, path: Path, title: str, description: str, privacy: str
             retries += 1
         if retries:
             if retries > max_retries:
-                raise RuntimeError("upload failed after too many retries")
+                raise GaveUp("the connection kept dropping")
             sleep = min(2 ** retries, 300) * (0.5 + random.random())
             log.info("retrying upload chunk in %.0fs", sleep)
             time.sleep(sleep)

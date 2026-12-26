@@ -1,0 +1,3 @@
+{% extends "base.html" %}{% block title %}Regions of {{ cam.name }}{% endblock %}
+{% block head %}<script src="/static/regions.js" defer></script>{% endblock %}
+{% block content %}<script>document.addEventListener('DOMContentLoaded',()=>{const leave=()=>location.replace('/cameras/{{ cam.id }}/edit#regions');Regions.open({{ cam.id }},{onSave:leave,onClose:leave})})</script>{% endblock %}

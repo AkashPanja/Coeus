@@ -1,12 +1,17 @@
 {% extends "base.html" %}{% block title %}Log in{% endblock %}
 {% block bare %}
-<form method="post" action="/login" class="card login">
-  <div class="brand"><span class="lens" aria-hidden="true"></span>Coeus</div>
-  {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
-  {% include "_csrf.html" %}
-  <input type="hidden" name="next" value="{{ next }}">
-  <label for="username">Username</label><input type="text" id="username" name="username" autocomplete="username" required autofocus>
-  <label for="password">Password</label><input type="password" id="password" name="password" autocomplete="current-password" required>
-  <div class="form-foot"><button>Log in</button></div>
-</form>
+<main class="door">
+  <div class="door-form"><form method="post" action="/login">
+    <div class="mark">{{ i.mark() }}Coeus</div>
+    <h1>Log in</h1>
+    {% if flash %}<div class="flash {{ flash.kind }}">{{ flash.message }}</div>{% endif %}
+    {% if error %}<div class="flash error" role="alert">{{ error }}</div>{% endif %}
+    {% include "_csrf.html" %}
+    <input type="hidden" name="next" value="{{ next }}">
+    <label for="username">Username</label><input type="text" id="username" name="username" autocomplete="username" autocapitalize="none" required autofocus>
+    <label for="password">Password</label><input type="password" id="password" name="password" autocomplete="current-password" required>
+    <button>Log in</button>
+  </form></div>
+  {% include "_door.html" %}
+</main>
 {% endblock %}

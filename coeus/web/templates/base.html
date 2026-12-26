@@ -1,58 +1,53 @@
+{%- import "_icons.html" as i with context -%}
 <!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a0a0b">
 <title>{% block title %}Coeus{% endblock %} · Coeus</title>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/static/fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/style.css">
 <meta name="csrf-token" content="{{ csrf_token(request) }}">
+<script src="/static/app.js" defer></script>
+{% block head %}{% endblock %}
 </head>
-<body>
+<body class="{% block body_class %}{% endblock %}">
 {% if user %}
 {% set p = request.url.path %}
+{% set nav = [('/', 'wall', 'Wall', p == '/'), ('/events', 'events', 'Events', p.startswith('/events'))] %}
+{% if user.is_admin %}
+{% set nav = nav + [('/automations', 'rules', 'Automations', p.startswith(('/automations', '/rules'))),
+  ('/persons', 'people', 'People', p.startswith('/persons')), None,
+  ('/recordings', 'backup', 'Backup', p.startswith(('/recordings', '/library', '/jobs', '/youtube', '/system'))),
+  ('/cameras', 'cameras', 'Cameras', p.startswith('/cameras')),
+  ('/settings', 'settings', 'Settings', p.startswith('/settings')), ('/users', 'users', 'Users', p.startswith('/users'))] %}
+{% endif %}
 <div class="shell">
-<aside class="rail">
-  <div class="brand"><span class="lens" aria-hidden="true"></span>Coeus</div>
-  <nav class="nav-group" aria-label="Watch">
-    <div class="nav-label">Watch</div>
-    <a href="/" class="{{ 'active' if p == '/' }}">Dashboard</a>
-    {% if user.is_admin %}<a href="/gate" class="{{ 'active' if p.startswith('/gate') }}">Gate</a>{% endif %}
-    <a href="/events" class="{{ 'active' if p.startswith('/events') }}">Events</a>
-  </nav>
-  {% if user.is_admin %}
-  <nav class="nav-group" aria-label="Archive">
-    <div class="nav-label">Archive</div>
-    <a href="/recordings" class="{{ 'active' if p.startswith('/recordings') or p.startswith('/library') }}">Recordings</a>
-    <a href="/jobs" class="{{ 'active' if p.startswith('/jobs') }}">Upload queue</a>
-    <a href="/youtube" class="{{ 'active' if p.startswith('/youtube') }}">YouTube accounts</a>
-  </nav>
-  <nav class="nav-group" aria-label="Setup">
-    <div class="nav-label">Setup</div>
-    <a href="/cameras" class="{{ 'active' if p.startswith('/cameras') }}">Cameras</a>
-    <a href="/persons" class="{{ 'active' if p.startswith('/persons') }}">People</a>
-    <a href="/rules" class="{{ 'active' if p.startswith('/rules') }}">Rules</a>
-    <a href="/settings" class="{{ 'active' if p.startswith('/settings') }}">Settings</a>
-    <a href="/users" class="{{ 'active' if p.startswith('/users') }}">Account</a>
-  </nav>
-  {% else %}
-  <nav class="nav-group" aria-label="Account"><a href="/users" class="{{ 'active' if p.startswith('/users') }}">Account</a></nav>
-  {% endif %}
-  <form method="post" action="/logout" class="rail-foot">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
-    <span>{{ user.username }}</span><button class="small">Log out</button>
+<nav class="rail" aria-label="Main">
+  <a class="mark" href="/" aria-label="Coeus, camera wall">{{ i.mark() }}</a>
+  {% for n in nav %}{% if n %}<a class="nav {{ 'active' if n[3] }}" href="{{ n[0] }}" {% if n[3] %}aria-current="page"{% endif %}>{{ i.icon(n[1]) }}{{ n[2] }}</a>{% else %}<hr>{% endif %}{% endfor %}
+  <form method="post" action="/logout" class="foot">{% include "_csrf.html" %}
+    <a class="avatar" href="/users" title="{{ user.username }}: your account">{{ user.username[:1] }}</a>
+    <button class="icon-btn" title="Log out" aria-label="Log out">{{ i.icon('power') }}</button>
   </form>
-</aside>
+</nav>
 <main class="content"><div class="content-inner">
 {% if flash %}<div class="flash {{ flash.kind }}" role="status">{{ flash.message }}</div>{% endif %}
 {% block content %}{% endblock %}
 </div></main>
+<nav class="tabs" aria-label="Main">
+  {% for n in nav[:3] if n %}<a class="{{ 'active' if n[3] }}" href="{{ n[0] }}">{{ i.icon(n[1]) }}{{ n[2] }}</a>{% endfor %}
+  <button type="button" onclick="document.getElementById('more').hidden=false" class="{{ 'active' if not (nav[:3]|selectattr(3)|list) }}">{{ i.icon('more') }}More</button>
+</nav>
+<div class="sheet" id="more" hidden onclick="if(event.target===this)this.hidden=true"><div class="panel more-list" role="dialog" aria-label="More">
+  {% for n in nav[3:] if n %}<a href="{{ n[0] }}">{{ i.icon(n[1]) }}{{ n[2] }}</a>{% endfor %}
+  {% if not user.is_admin %}<a href="/users">{{ i.icon('users') }}Your account</a>{% endif %}
+  <form method="post" action="/logout">{% include "_csrf.html" %}<button>{{ i.icon('power') }}Log out {{ user.username }}</button></form>
+</div></div>
 </div>
 {% else %}
-<main class="login-wrap">
-{% if flash %}<div class="flash {{ flash.kind }}">{{ flash.message }}</div>{% endif %}
 {% block bare %}{% endblock %}
-</main>
 {% endif %}
 </body>
 </html>

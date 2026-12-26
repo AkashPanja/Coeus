@@ -12,12 +12,15 @@ import cv2
 import numpy as np
 
 from coeus.vision.faces import Gallery, Match, crop
-from coeus.vision.motion import MotionDetector, ZoneSpec, zone_bbox
+from coeus.vision.motion import MotionDetector, ZoneSpec
+from coeus.vision.regions import faces_in
 
 log = logging.getLogger(__name__)
 
-# Prefer TCP for RTSP (far fewer smeared frames over Wi-Fi) and keep latency low.
-os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp|fflags;nobuffer")
+# Prefer TCP for RTSP (far fewer smeared frames over Wi-Fi), and
+# open quickly: someone may be waiting at the gate.
+os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp|"
+                      "analyzeduration;1000000|probesize;1000000")
 
 
 @dataclass
@@ -29,6 +32,7 @@ class CameraConfig:
     detect_fps: float = 5.0
     face_mode: str = "local"  # local|llm|local+llm|off
     cooldown_s: int = 30
+    rotate: int = 0  # how the picture is turned to stand upright
 
 
 @dataclass
@@ -56,12 +60,14 @@ class MonitorStatus:
 class CameraMonitor(threading.Thread):
     def __init__(self, cfg: CameraConfig, gallery: Gallery, face_backend_getter: Callable,
                  on_detection: Callable[[Detection], None], threshold_getter: Callable[[], float],
-                 dedupe_seconds: float = 60.0, capture_factory: Callable | None = None):
+                 dedupe_seconds: float = 60.0, capture_factory: Callable | None = None,
+                 on_activity: Callable[[int, np.ndarray, set[str]], None] | None = None):
         super().__init__(daemon=True, name=f"cam-{cfg.id}")
         self.cfg = cfg
         self.gallery = gallery
         self.face_backend_getter = face_backend_getter
         self.on_detection = on_detection
+        self.on_activity = on_activity  # every movement, before cooldowns
         self.threshold_getter = threshold_getter
         self.dedupe_seconds = dedupe_seconds
         self.capture_factory = capture_factory or (lambda url: cv2.VideoCapture(url, cv2.CAP_FFMPEG))
@@ -71,7 +77,7 @@ class CameraMonitor(threading.Thread):
         self._latest_frame: np.ndarray | None = None
         self._latest_frame_at = 0.0
         self._latest_lock = threading.Lock()
-        self._last_motion_event = 0.0
+        self._last_motion_event = self._last_activity = -1e9
         self._last_person_seen: dict[int | str, float] = {}
 
     # -- public --------------------------------------------------------------
@@ -155,25 +161,30 @@ class CameraMonitor(threading.Thread):
         if not hits:
             return []
         now = time.monotonic()
+        if self.on_activity and now - self._last_activity >= 0.5:
+            self._last_activity = now
+            try:
+                self.on_activity(self.cfg.id, frame, {h.zone for h in hits})
+            except Exception:  # noqa: BLE001
+                log.exception("on_activity failed")
         out: list[Detection] = []
         zones = {z.name: z for z in self.cfg.zones}
+        ignore = [z for z in self.cfg.zones if z.kind == "exclude"]
         faces_found = False
         if self.cfg.face_mode != "off":
             backend = self.face_backend_getter()
             for hit in hits:
                 zone = zones.get(hit.zone, ZoneSpec(hit.zone, []))
-                x, y, w, h = zone_bbox(frame.shape[:2], zone)
-                region = frame[y:y + h, x:x + w]
-                if region.size == 0 or backend is None:
+                if backend is None:
                     continue
                 try:
-                    faces = backend.detect(region)
+                    view, faces = faces_in(backend, frame, zone, ignore, self.cfg.rotate)
                 except Exception as err:  # noqa: BLE001
                     self.status.extra["face_error"] = str(err)
                     continue
-                for face in faces:
+                for face, _box in faces:
                     faces_found = True
-                    emb = backend.embed(region, face) if self.cfg.face_mode != "llm" else None
+                    emb = backend.embed(view.image, face) if self.cfg.face_mode != "llm" else None
                     match = (self.gallery.match(emb, self.threshold_getter()) if emb is not None
                              else Match(None, "unknown", 0.0))
                     key = match.person_id if match.known else f"unknown-{hit.zone}"
@@ -182,7 +193,7 @@ class CameraMonitor(threading.Thread):
                     self._last_person_seen[key] = now
                     det = Detection(self.cfg, hit.zone,
                                     "face_known" if match.known else "face_unknown",
-                                    frame.copy(), crop(region, face.bbox).copy(), match, hit.ratio)
+                                    frame.copy(), crop(view.image, face.bbox).copy(), match, hit.ratio)
                     out.append(det)
         if not faces_found and now - self._last_motion_event >= self.cfg.cooldown_s:
             self._last_motion_event = now

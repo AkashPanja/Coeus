@@ -10,11 +10,11 @@ from pathlib import Path
 import pytest
 
 HAS_FFMPEG = shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
-IST = timezone(timedelta(hours=5, minutes=30))
+LOCAL = timezone(timedelta(hours=4))
 
 
 def seg_name(camera: str, local: datetime, seq: int = 7) -> str:
-    epoch_ms = int(local.replace(tzinfo=IST).timestamp() * 1000)
+    epoch_ms = int(local.replace(tzinfo=LOCAL).timestamp() * 1000)
     return f"{camera}-{local:%Y%m%d}-{local:%H%M%S}-{epoch_ms}-{seq}.mp4"
 
 
@@ -57,7 +57,7 @@ def settings(tmp_path, recordings):
     from coeus.config import Settings
     s = Settings(data_dir=tmp_path / "data", recordings_dir=recordings, secret_key="test",
                  admin_user="admin", admin_password="secret-pass", disable_workers=True,
-                 timezone="Asia/Kolkata")
+                 timezone="Asia/Dubai")
     s.ensure_dirs()
     return s
 

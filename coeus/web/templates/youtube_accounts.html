@@ -1,37 +1,17 @@
 {% extends "base.html" %}{% block title %}YouTube accounts{% endblock %}
 {% block content %}
-<div class="page-head">
-  <div><h1>YouTube accounts</h1><div class="sub">Each camera uploads to the account you choose for it.</div></div>
-  <div class="actions"><a class="btn" href="/youtube/new">Add account</a></div>
-</div>
-<p class="muted">Each camera uploads to the account you choose for it. Accounts that share an OAuth client (one Google Cloud project) also share that project's daily quota.</p>
+<div class="page-head"><div><h1>YouTube accounts</h1><div class="sub">Each camera uploads to the account you choose for it. Videos are always private.</div></div><div class="actions"><a class="btn" href="/youtube/new">Add an account</a></div></div>
+{% include "_backup_nav.html" %}
 {% for a in accounts %}{% set q = quotas[a.id] %}
-<div class="card">
-  <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
-    <div>
-      <strong>{{ a.name }}</strong>
-      {% if not a.connected %}<span class="badge failed">not connected</span>
-      {% elif a.last_test_ok %}<span class="badge ok">working</span>
-      {% elif a.last_test_ok == false %}<span class="badge failed">test failed</span>
-      {% else %}<span class="badge">untested</span>{% endif %}
-      <div class="muted">Channel: {{ a.channel_title or '—' }} · project client {{ a.client_id[:12] }}… ·
-        uploads today {{ q[1] }}/{{ q[2] }}{% if q[0] %} · <b>quota exhausted</b>{% endif %}</div>
-      <div class="muted">Cameras: {{ (cams.get(a.id) or ['none'])|join(', ') }}</div>
-      {% if a.last_test_at %}<div class="muted">Last test {{ a.last_test_at|localtime }}: {{ a.last_test_detail }}</div>{% endif %}
-    </div>
-    <div>
-      {% if a.connected %}<form method="post" action="/youtube/{{ a.id }}/test" class="inline">{% include "_csrf.html" %}<button class="small">Test</button></form>{% endif %}
-      <form method="post" action="/youtube/{{ a.id }}/reconnect" class="inline">{% include "_csrf.html" %}<button class="small secondary">{{ 'Reconnect' if a.connected else 'Connect' }}</button></form>
-      <form method="post" action="/youtube/{{ a.id }}/delete" class="inline" onsubmit="return confirm('Remove {{ a.name }}? Cameras using it stop archiving.')">{% include "_csrf.html" %}<button class="small danger">Remove</button></form>
-    </div>
-  </div>
-  <form method="post" action="/youtube/{{ a.id }}/update" class="row" style="margin-top:8px">{% include "_csrf.html" %}
-    <div><label>Name</label><input type="text" name="name" value="{{ a.name }}"></div>
-    <div><label>Max uploads per day <span class="hint">default quota ≈ 6</span></label><input type="number" min="1" max="100" name="daily_upload_limit" value="{{ a.daily_upload_limit }}"></div>
-    <div><label>&nbsp;</label><button class="small secondary">Save</button></div>
-  </form>
-</div>
-{% else %}
-<div class="card">No YouTube accounts yet. <a href="/youtube/new">Add the first one</a>.</div>
-{% endfor %}
+<div class="card"><div class="auto"><h2>{{ a.name }}</h2>
+  <p>{{ a.channel_title or 'No channel yet' }}. {{ q[1] }} of {{ q[2] }} uploads today{% if q[0] %}, waiting for YouTube's daily limit{% endif %}. Cameras: {{ (cams.get(a.id) or ['none yet'])|join(', ') }}</p>
+  <div class="actions">{% if not a.connected or a.auth_error %}<span class="badge failed">{{ 'Sign in again' if a.auth_error else 'Not connected' }}</span>{% elif a.last_test_ok == false %}<span class="badge failed">Test failed</span>{% else %}<span class="badge ok">Connected</span>{% endif %}
+    {% if a.connected %}<form method="post" action="/youtube/{{ a.id }}/test" class="inline">{% include "_csrf.html" %}<button class="small secondary" data-busy="Asking…">Test</button></form>{% endif %}
+    <form method="post" action="/youtube/{{ a.id }}/reconnect" class="inline">{% include "_csrf.html" %}<button class="small {{ 'secondary' if a.connected and not a.auth_error }}">{{ 'Sign in again' if a.connected else 'Connect' }}</button></form></div></div>
+  {% if a.auth_error %}<p style="color:var(--bad)">{{ a.auth_error }}</p>{% elif a.last_test_at %}<p class="hint">Tested {{ a.last_test_at|localtime('%d %b, %H:%M') }}: {{ a.last_test_detail }}</p>{% endif %}
+  <details><summary>Name, daily limit and removal</summary><form method="post" action="/youtube/{{ a.id }}/update">{% include "_csrf.html" %}<div class="row"><div><label>Name</label><input type="text" name="name" value="{{ a.name }}"></div>
+    <div><label>Uploads per day, at most <span class="hint">Google allows 100 per project</span></label><input type="number" min="1" max="100" name="daily_upload_limit" value="{{ a.daily_upload_limit }}"></div></div><div class="form-foot"><button class="small secondary">Save</button></div></form>
+    <form method="post" action="/youtube/{{ a.id }}/delete" data-confirm="Remove {{ a.name }}? Cameras that use it stop backing up. Videos stay on YouTube." data-yes="Remove" style="margin-top:14px">{% include "_csrf.html" %}<button class="small danger">Remove this account</button></form></details></div>
+{% else %}<div class="card"><p style="margin-top:0">None yet. You need your own free Google Cloud project; the next page walks you through it.</p><a class="btn" href="/youtube/new">Add the first one</a></div>{% endfor %}
+{% if accounts|length > 1 %}<p class="hint">Accounts that share a Google Cloud project also share its daily limit.</p>{% endif %}
 {% endblock %}

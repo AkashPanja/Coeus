@@ -1,14 +1,14 @@
 {% extends "base.html" %}{% block title %}Connect {{ acct.name }}{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><div class="crumbs"><a href="/youtube">YouTube accounts</a></div><h1>Connect “{{ acct.name }}”</h1></div>
+  <div><div class="crumbs"><a href="/youtube">YouTube accounts</a></div><h1>Connect {{ acct.name }}</h1></div>
 </div>
 <form method="post" action="/youtube/{{ acct.id }}/connect" class="card">{% include "_csrf.html" %}
 <input type="hidden" name="next" value="{{ next }}">
-<p><b>1.</b> <a class="btn" href="{{ auth_url }}" target="_blank" rel="noopener">Open Google sign-in</a>, then choose the Google account that owns the channel and allow all permissions.</p>
-<p class="muted"><b>2.</b> Google then sends your browser to an address starting with <code>http://localhost:1/?…code=…</code>. That page will not load; this is expected. Copy the whole address from the address bar.</p>
-<label><b>3.</b> Paste that address here</label>
-<input type="text" name="redirect_url" required placeholder="http://localhost:1/?state=…&code=…&scope=…">
-<p><button>Connect and test</button> <a href="/youtube">Later</a></p>
+<ol class="steps">
+<li><a class="btn" href="{{ auth_url }}" target="_blank" rel="noopener">Sign in with Google</a><br>Choose the Google account that owns the channel and allow everything it asks.</li>
+<li>Google then opens a page that doesn't load. That's expected. Copy its whole address, which starts with <code>http://localhost:1/</code>.</li>
+<li><label for="ru" style="margin-top:0">Paste the address here</label><input type="text" id="ru" name="redirect_url" required placeholder="http://localhost:1/?state=…&code=…" autocapitalize="none" autocomplete="off"></li></ol>
+<div class="form-foot"><button data-busy="Asking YouTube…">Connect and test</button><a href="/youtube">Later</a></div>
 </form>
 {% endblock %}

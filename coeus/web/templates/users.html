@@ -1,23 +1,35 @@
-{% extends "base.html" %}{% block title %}Account{% endblock %}
+{% extends "base.html" %}{% block title %}{{ 'Users' if user.is_admin else 'Your account' }}{% endblock %}
+{% macro access(u, uid) %}
+<div class="row"><div><label for="role{{ uid }}">Role</label><select id="role{{ uid }}" name="role" data-role><option value="viewer">Viewer: watches cameras and events</option><option value="admin" {{ 'selected' if u and u.is_admin }}>Admin: can change everything</option></select></div>
+<div data-cams><label for="see{{ uid }}">Can see</label><select id="see{{ uid }}" name="cameras" data-see><option value="all">Every camera</option><option value="some" {{ 'selected' if u and not u.is_admin and not u.all_cameras }}>Only some cameras</option></select></div></div>
+<div class="checks" data-list style="margin-top:12px">{% for c in cams %}<label><input type="checkbox" name="camera_ids" value="{{ c.id }}" {{ 'checked' if u and c.id in (u.camera_ids or []) }}>{{ c.name }}</label>{% else %}<span class="muted">No cameras yet.</span>{% endfor %}</div>
+{% endmacro %}
 {% block content %}
-<div class="page-head">
-  <div><h1>Account</h1></div>
-</div>
-<form method="post" action="/users/password" class="card">{% include "_csrf.html" %}
-<h2>Change your password</h2>
-<div class="row"><div><label>Current password</label><input type="password" name="current" required autocomplete="current-password"></div>
-<div><label>New password</label><input type="password" name="new" minlength="8" required autocomplete="new-password"></div></div>
-<p><button>Change password</button></p></form>
+<div class="page-head"><div><h1>{{ 'Users' if user.is_admin else 'Your account' }}</h1></div>{% if user.is_admin %}<div class="actions"><a class="btn" href="#add" onclick="document.getElementById('add').open=true">Add a user</a></div>{% endif %}</div>
 {% if user.is_admin %}
-<h2>Users</h2>
-<div class="table-wrap"><table><tr><th>Username</th><th>Role</th><th>Created</th><th></th></tr>
-{% for u in users %}<tr><td>{{ u.username }}</td><td>{{ 'admin' if u.is_admin else 'viewer' }}</td><td>{{ u.created_at|localtime }}</td>
-<td>{% if u.id != user.id %}<form method="post" action="/users/{{ u.id }}/delete" onsubmit="return confirm('Delete user?')">{% include "_csrf.html" %}<button class="small danger">Delete</button></form>{% endif %}</td></tr>{% endfor %}
-</table></div>
-<form method="post" action="/users" class="card" style="margin-top:14px">{% include "_csrf.html" %}
-<div class="row"><div><label>Username</label><input type="text" name="username" required></div>
-<div><label>Password</label><input type="password" name="password" minlength="8" required autocomplete="new-password"></div>
-<div><label><input type="checkbox" name="is_admin" checked> Admin</label></div></div>
-<p><button>Add user</button></p></form>
+<div class="card" style="padding-block:6px">
+{% for u in users %}
+<div class="person-row"><span class="avatar" aria-hidden="true">{{ u.username[:1] }}</span>
+  <div><strong>{{ u.username }}</strong>{% if u.id == user.id %} <span class="muted">(you)</span>{% endif %}
+  <div class="muted">{{ 'Admin' if u.is_admin else 'Viewer, every camera' if u.all_cameras else 'Viewer, ' ~ (u.camera_ids|length) ~ ' camera' ~ ('s' if u.camera_ids|length != 1) }}{% if u.last_login_at %}. Last here {{ u.last_login_at|localtime('%d %b, %H:%M') }}{% endif %}</div></div>
+  <button type="button" class="secondary small" onclick="const d=this.nextElementSibling;d.open=!d.open" aria-label="Manage {{ u.username }}">Manage</button>
+  <details><summary></summary><div class="stack" style="padding:4px 0 10px">
+    {% if u.id != user.id %}<form method="post" action="/users/{{ u.id }}/access" data-access>{% include "_csrf.html" %}{{ access(u, u.id) }}<div class="form-foot"><button class="small">Save access</button></div></form>
+    <form method="post" action="/users/{{ u.id }}/password">{% include "_csrf.html" %}<label for="np{{ u.id }}">New password for {{ u.username }} <span class="hint">8 characters or more; they are logged out everywhere</span></label><div class="copy-field"><input type="password" id="np{{ u.id }}" name="password" minlength="8" required autocomplete="new-password"><button class="secondary">Set it</button></div></form>{% endif %}
+    <div class="actions"><form method="post" action="/users/{{ u.id }}/sign-out" class="inline">{% include "_csrf.html" %}<button class="secondary small">Log out {{ 'your other devices' if u.id == user.id else 'everywhere' }}</button></form>
+    {% if u.id != user.id %}<form method="post" action="/users/{{ u.id }}/delete" class="inline" data-confirm="Delete {{ u.username }}? They can't log in any more.">{% include "_csrf.html" %}<button class="danger small">Delete user</button></form>{% endif %}</div></div></details></div>
+{% endfor %}</div>
+<details class="card" id="add" data-quiet><summary style="margin:0">Add a user</summary>
+<form method="post" action="/users" data-access>{% include "_csrf.html" %}
+<div class="row"><div><label for="un">Username</label><input type="text" id="un" name="username" required maxlength="64" autocapitalize="none" autocomplete="off"></div>
+<div><label for="pw">Password <span class="hint">8 characters or more</span></label><input type="password" id="pw" name="password" minlength="8" required autocomplete="new-password"></div></div>
+{{ access(none, 'new') }}<div class="form-foot"><button>Add user</button></div></form></details>
 {% endif %}
+<form method="post" action="/users/password" class="card">{% include "_csrf.html" %}<h2>Change your password</h2>
+<div class="row"><div><label for="cur">Current password</label><input type="password" id="cur" name="current" required autocomplete="current-password"></div>
+<div><label for="new">New password <span class="hint">8 characters or more</span></label><input type="password" id="new" name="new" minlength="8" required autocomplete="new-password"></div></div>
+<div class="form-foot"><button class="secondary">Change password</button></div></form>
+<script>
+document.querySelectorAll('[data-access]').forEach(f=>{const r=f.querySelector('[data-role]'),s=f.querySelector('[data-see]'),g=()=>{f.querySelector('[data-cams]').hidden=r.value==='admin';f.querySelector('[data-list]').hidden=r.value==='admin'||s.value==='all'};r.onchange=s.onchange=g;g()});
+</script>
 {% endblock %}

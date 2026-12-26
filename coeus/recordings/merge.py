@@ -49,6 +49,23 @@ def probe_duration(path: Path, ffprobe: str = "ffprobe", timeout: int = 60) -> f
         return None
 
 
+def probe_format(path: Path, ffprobe: str = "ffprobe", timeout: int = 60) -> str | None:
+    """What has to match for two files to be joined without re-encoding (None: unreadable)."""
+    try:
+        out = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries",
+             "stream=codec_type,codec_name,width,height,pix_fmt,time_base,sample_rate,channels",
+             "-of", "json", str(path)],
+            capture_output=True, text=True, timeout=timeout, check=True).stdout
+        streams = json.loads(out)["streams"]
+    except (subprocess.SubprocessError, KeyError, ValueError, OSError):
+        return None
+    keep = [" ".join(str(s.get(k, "")) for k in ("codec_name", "width", "height", "pix_fmt",
+                                                 "time_base", "sample_rate", "channels"))
+            for s in streams if s.get("codec_type") in ("video", "audio")]
+    return " | ".join(keep) or None
+
+
 def estimate_durations(segments: list[Segment], ffprobe: str | None = "ffprobe",
                        default: float = 1800.0) -> list[float]:
     """ffprobe each segment; fall back to the gap to the next segment's start."""
@@ -90,8 +107,13 @@ def _balanced_cuts(durs: list[float], max_len: float) -> list[int]:
 
 
 def plan_parts(segments: list[Segment], durations: list[float], max_part_seconds: float,
-               gap_seconds: float = 120, split_on_gaps: bool = False) -> list[Part]:
-    """Group consecutive segments into evenly sized parts no longer than max_part_seconds."""
+               gap_seconds: float = 120, split_on_gaps: bool = False,
+               formats: list[str | None] | None = None) -> list[Part]:
+    """Group consecutive segments into evenly sized parts no longer than max_part_seconds.
+
+    `formats` (from probe_format) starts a new part wherever the camera's codec or resolution
+    changed, because such files can't be joined without re-encoding.
+    """
     if len(segments) != len(durations):
         raise ValueError("segments and durations differ in length")
     max_part_seconds = min(max_part_seconds, YOUTUBE_MAX_SECONDS - 60)
@@ -100,10 +122,14 @@ def plan_parts(segments: list[Segment], durations: list[float], max_part_seconds
     for prev, prev_d, seg in zip(segments, durations, segments[1:]):
         gaps.append((seg.local_start - (prev.local_start + timedelta(seconds=prev_d)))
                     .total_seconds())
-    # 2. Runs that must not be joined (only when splitting on gaps).
+    # 2. Runs that must not be joined.
     runs: list[list[int]] = [[]]
+    fmt: str | None = None  # last known format; unreadable files are dropped at merge time
     for i in range(len(segments)):
-        if i and split_on_gaps and gaps[i] > gap_seconds:
+        here = formats[i] if formats else None
+        changed = here is not None and fmt is not None and here != fmt
+        fmt = here or fmt
+        if i and (changed or (split_on_gaps and gaps[i] > gap_seconds)):
             runs.append([])
         runs[-1].append(i)
     # 3. Balanced split of each run.
@@ -121,6 +147,17 @@ def plan_parts(segments: list[Segment], durations: list[float], max_part_seconds
                                                     dur))
             parts.append(part)
     return parts
+
+
+def find_gaps(segs: list[PlannedSegment], gap_seconds: float) -> list[tuple[str, float]]:
+    """(end of the segment before, seconds missing) for every gap longer than gap_seconds."""
+    out = []
+    for prev, seg in zip(segs, segs[1:]):
+        prev_end = prev.start_dt + timedelta(seconds=prev.duration)
+        missing = (seg.start_dt - prev_end).total_seconds()
+        if missing > gap_seconds:
+            out.append((prev_end.isoformat(timespec="seconds"), missing))
+    return out
 
 
 def chapters(segs: list[PlannedSegment]) -> list[tuple[float, str]]:

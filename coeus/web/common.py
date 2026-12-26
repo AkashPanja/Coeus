@@ -39,6 +39,20 @@ def _duration(sec) -> str:
     return f"{h}h {rem // 60:02d}m"
 
 
+def _dayname(day: str) -> str:
+    """2026-12-25 as "Fri 25 Dec"."""
+    try:
+        return datetime.strptime(day, "%Y-%m-%d").strftime("%a %d %b")
+    except ValueError:
+        return day
+
+
+def _epoch(value) -> int:
+    return int((value if value.tzinfo else value.replace(tzinfo=timezone.utc)).timestamp())
+
+
+templates.env.filters["dayname"] = _dayname
+templates.env.filters["epoch"] = _epoch
 templates.env.filters["localtime"] = _localtime
 templates.env.filters["filesize"] = _filesize
 templates.env.filters["duration"] = _duration

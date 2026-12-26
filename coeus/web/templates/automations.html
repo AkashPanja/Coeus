@@ -1,0 +1,59 @@
+{% extends "base.html" %}{% block title %}Automations{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Automations</h1><div class="sub">Coeus looks for someone in a region of a camera and calls something when it finds them.</div></div>
+  <div class="actions"><a class="btn" href="/automations/new">New automation</a></div>
+</div>
+{% for a in rows %}{% set c = cams.get(a.camera_id) %}{% set r = regions.get(a.region_id) %}{% set l = last[a.id] %}
+<div class="card auto">
+  <h2>{{ a.name }}</h2>
+  <p>{{ {'webhook': 'When its address is called', 'person': 'When a person walks in', 'both': 'When its address is called or a person walks in'}[a.trigger] }}, look at
+    <b>{{ c.name if c else 'a deleted camera' }}{% if r %}, {{ r.name }}{% elif not a.region_gone and c %}, whole picture{% endif %}</b> for
+    <b>{% if a.everyone %}anyone in People{% else %}{{ a.person_ids|map('string')|list|length and (people.items()|selectattr(0, 'in', a.person_ids)|map(attribute=1)|join(', ')) or 'nobody yet' }}{% endif %}</b>, then
+    {% if a.action.type == 'homeassistant' %}run <b>{{ a.action.service or a.action.event_type or 'a Home Assistant action' }}</b>{% else %}call <b>a webhook</b>{% endif %}.</p>
+  <div class="actions">
+    {% if not a.enabled %}<span class="badge">Off</span>{% elif problems[a.id] %}<span class="badge error">Needs you</span>{% else %}<span class="badge ok">On</span>{% endif %}
+    <a class="btn secondary small" href="/automations/{{ a.id }}">Open</a>
+  </div>
+  {% if problems[a.id] %}<p class="last" style="color:var(--bad)">{{ problems[a.id] }}</p>
+  {% elif l %}<p class="last">Last run {{ l.ts|localtime('%d %b, %H:%M') }}: {{ outcome_text.get(l.outcome, l.outcome)|lower }}{% if l.person_name %}, {{ l.person_name }}{% endif %}</p>
+  {% else %}<p class="last">It hasn't run yet.</p>{% endif %}
+</div>
+{% else %}
+<div class="card"><h2>Nothing here yet</h2>
+  <p class="muted" style="max-width:62ch">For example: the doorbell rings, Home Assistant calls Coeus, Coeus looks at the doorstep, and if it knows the face it calls Home Assistant back to open the gate.</p>
+  <a class="btn" href="/automations/new">Make the first one</a></div>
+{% endfor %}
+
+<div class="section-title"><h2>Alerts</h2><a href="/rules/new">Add an alert</a></div>
+<p class="muted" style="margin:-10px 0 0">Tell something else when the live camera notices motion or a face.</p>
+{% for r in rules %}
+<div class="card auto">
+  <h2>{{ r.name }}</h2>
+  <p>On {{ {'motion': 'motion', 'face_known': 'a known face', 'face_unknown': 'an unknown face'}[r.event_types[0]] if r.event_types|length == 1 else 'motion or a face' if not r.event_types else 'several kinds of events' }} at
+    <b>{% if r.camera_ids %}{% for c in r.camera_ids %}{{ cams[c].name if c in cams else 'a deleted camera' }}{{ ', ' if not loop.last }}{% endfor %}{% else %}any camera{% endif %}{% if r.zone_names %} ({{ r.zone_names|join(', ')|replace('full', 'whole picture') }}){% endif %}</b>{% if r.time_start and r.time_end %}, {{ r.time_start }} to {{ r.time_end }}{% endif %}</p>
+  <div class="actions"><span class="badge {{ 'ok' if r.enabled }}">{{ 'On' if r.enabled else 'Off' }}</span>
+    <form method="post" action="/rules/{{ r.id }}/test" class="inline">{% include "_csrf.html" %}<button class="small secondary" data-busy="Testing…">Test</button></form>
+    <a class="btn secondary small" href="/rules/{{ r.id }}/edit">Open</a></div>
+  {% if lost[r.id] %}<p class="last" style="color:var(--bad)">There is no region called {{ lost[r.id]|join(' or ') }} any more.</p>
+  {% else %}<p class="last">{% if r.last_fired_at %}Last sent {{ r.last_fired_at|localtime('%d %b, %H:%M') }}{% else %}It hasn't been sent yet.{% endif %}</p>{% endif %}
+</div>
+{% else %}<p class="muted">No alerts yet.</p>{% endfor %}
+
+<div class="card" id="try">
+  <h2>Who is this?</h2>
+  <p class="muted">Try a photo to see who Coeus recognises. Nothing is called.</p>
+  <form id="tryform" class="row"><div><input type="file" name="photo" accept="image/*" required aria-label="Photo">
+    {% if llm_ready %}<label><input type="checkbox" name="use_llm" value="1"> Ask the AI too</label>{% endif %}</div>
+    <div><button class="secondary">Look</button></div></form>
+  <div id="tryout" class="result" hidden style="margin-top:14px"></div>
+</div>
+<script>
+document.getElementById('tryform').onsubmit=async e=>{e.preventDefault();const o=document.getElementById('tryout');o.hidden=false;o.textContent='Looking…';
+  const j=await postForm('/automations/try-photo',new FormData(e.target)),add=(t,m)=>{const d=document.createElement('div');d.textContent=t;if(m)d.className='muted';o.append(d)};o.textContent='';
+  if(!j.ok)return add(j.error);
+  if(j.local_error)add('Faces can’t be read yet: '+j.local_error);else if(!j.faces)add('No face found in this picture.');
+  else{add(j.local.name?`This looks like ${j.local.name}.`:'Nobody Coeus knows.');add(`Similarity ${j.local.confidence}, face ${j.size} pixels wide${j.size<60?' (small; 80 or more works well)':''}.`,1)}
+  if(j.llm){add(j.llm.name?`The AI says ${j.llm.name}, ${Math.round(j.llm.confidence*100)}% sure.`:'The AI doesn’t recognise anyone.');add(j.llm.reason,1)}if(j.llm_error)add('The AI didn’t answer: '+j.llm_error,1)};
+</script>
+{% endblock %}

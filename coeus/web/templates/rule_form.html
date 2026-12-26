@@ -1,34 +1,26 @@
-{% extends "base.html" %}{% block title %}Rule{% endblock %}
+{% extends "base.html" %}{% block title %}{{ rule.name or 'New alert' }}{% endblock %}
+{% block head %}<script src="/static/actions.js" defer></script>{% endblock %}
 {% block content %}
-<div class="page-head">
-  <div><div class="crumbs"><a href="/rules">Rules</a></div><h1>{{ rule.name if rule.id else 'Add rule' }}</h1></div>
-</div>
-<form method="post" action="/rules/save" class="card">
-{% include "_csrf.html" %}<input type="hidden" name="id" value="{{ rule.id or '' }}">
-<div class="row"><div><label>Name</label><input type="text" name="name" value="{{ rule.name }}" required></div>
-<div><label><input type="checkbox" name="enabled" {{ 'checked' if rule.enabled }}> Enabled</label></div></div>
-<label>Event types <span class="hint">none ticked = any</span></label>
-<div class="checks">{% for t in event_types %}<label><input type="checkbox" name="event_types" value="{{ t }}" {{ 'checked' if t in rule.event_types }}>{{ t }}</label>{% endfor %}</div>
-<label>Cameras <span class="hint">none = any</span></label>
-<div class="checks">{% for c in cams %}<label><input type="checkbox" name="camera_ids" value="{{ c.id }}" {{ 'checked' if c.id in rule.camera_ids }}>{{ c.name }}</label>{% endfor %}</div>
-<label>Zones <span class="hint">none = any</span></label>
-<div class="checks">{% for z in zone_names %}<label><input type="checkbox" name="zone_names" value="{{ z }}" {{ 'checked' if z in rule.zone_names }}>{{ z }}</label>{% endfor %}</div>
-<label>People <span class="hint">none = anyone (only for face_known)</span></label>
-<div class="checks">{% for p in people %}<label><input type="checkbox" name="person_ids" value="{{ p.id }}" {{ 'checked' if p.id in rule.person_ids }}>{{ p.name }}</label>{% endfor %}</div>
-<label>Days <span class="hint">none = every day</span></label>
-<div class="checks">{% for d in ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'] %}<label><input type="checkbox" name="days" value="{{ loop.index0 }}" {{ 'checked' if loop.index0 in rule.days }}>{{ d }}</label>{% endfor %}</div>
-<div class="row">
-<div><label>From <span class="hint">empty = all day; may cross midnight</span></label><input type="time" name="time_start" value="{{ rule.time_start }}"></div>
-<div><label>Until</label><input type="time" name="time_end" value="{{ rule.time_end }}"></div>
-<div><label>Cooldown (s)</label><input type="number" min="0" name="cooldown_s" value="{{ rule.cooldown_s }}"></div></div>
-<label>Actions (JSON) <span class="hint">Variables: {event_type} {camera} {zone} {person} {confidence} {time} {iso_time} {description} {snapshot_url} {event_id}. Put <code>llm_describe</code> first to fill {description}.</span></label>
-<p>Insert example: {% for t in ['webhook','homeassistant','homeassistant_event','llm_describe'] %}<button type="button" class="small secondary" onclick="ins('{{ t }}')">{{ t }}</button> {% endfor %}</p>
-<textarea name="actions" id="actions" rows="16">{{ actions_json }}</textarea>
-<p><button>Save</button> <a href="/rules">Cancel</a></p>
+<div class="page-head"><div><div class="crumbs"><a href="/automations">Automations</a></div><h1>{{ rule.name or 'New alert' }}</h1></div></div>
+<form method="post" action="/rules/save" class="card">{% include "_csrf.html" %}<input type="hidden" name="id" value="{{ rule.id or '' }}"><input type="hidden" name="actions">
+<div class="step"><h2>Name</h2><div><input type="text" name="name" value="{{ rule.name }}" required aria-label="Name" placeholder="Tell me about visitors"><label><input type="checkbox" name="enabled" {{ 'checked' if rule.enabled }}> Switched on</label></div></div>
+<div class="step"><h2>When</h2><div>
+  <label>The live camera notices <span class="hint">none ticked = anything</span></label>
+  <div class="checks">{% for t, n in [('motion', 'Motion'), ('face_known', 'A known face'), ('face_unknown', 'An unknown face')] %}<label><input type="checkbox" name="event_types" value="{{ t }}" {{ 'checked' if t in rule.event_types }}>{{ n }}</label>{% endfor %}</div>
+  <label>On these days <span class="hint">none ticked = every day</span></label>
+  <div class="days">{% for d in ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'] %}<label><input type="checkbox" name="days" value="{{ loop.index0 }}" {{ 'checked' if loop.index0 in rule.days }}>{{ d }}</label>{% endfor %}</div>
+  <div class="row"><div><label for="t0">From <span class="hint">empty = all day</span></label><input type="time" id="t0" name="time_start" value="{{ rule.time_start }}"></div><div><label for="t1">Until</label><input type="time" id="t1" name="time_end" value="{{ rule.time_end }}"></div>
+  <div><label for="cd">Then stay quiet for (seconds)</label><input type="number" id="cd" min="0" name="cooldown_s" value="{{ rule.cooldown_s }}"></div></div></div></div>
+<div class="step"><h2>Where</h2><div>
+  <label>Cameras <span class="hint">none ticked = any</span></label>
+  <div class="checks">{% for c in cams %}<label><input type="checkbox" name="camera_ids" value="{{ c.id }}" {{ 'checked' if c.id in rule.camera_ids }}>{{ c.name }}</label>{% else %}<span class="muted">No cameras yet.</span>{% endfor %}</div>
+  {% if zone_names %}<label>Regions <span class="hint">none ticked = any</span></label>
+  <div class="checks">{% for z in zone_names %}<label><input type="checkbox" name="zone_names" value="{{ z }}" {{ 'checked' if z in rule.zone_names }}>{{ 'Whole picture' if z == 'full' else z }}</label>{% endfor %}</div>{% endif %}</div></div>
+{% if people %}<div class="step"><h2>Who</h2><div><label>Only for these people <span class="hint">none ticked = anyone</span></label>
+  <div class="checks">{% for p in people %}<label><input type="checkbox" name="person_ids" value="{{ p.id }}" {{ 'checked' if p.id in rule.person_ids }}>{{ p.name }}</label>{% endfor %}</div></div></div>{% endif %}
+<div class="step"><h2>Do this</h2><div><div data-actions data-ai data-ha data-vars="You can use {event_type}, {camera}, {zone}, {person}, {confidence}, {time}, {description}, {snapshot_url} and {event_id}."></div></div></div>
+<div class="form-foot"><button>Save</button><a href="/automations">Cancel</a></div>
 </form>
-<script>
-const EX={{ examples_json|safe }};
-function ins(t){let a; try{a=JSON.parse(actions.value||'[]')}catch(e){alert('Fix the JSON first');return;}
- if(t==='llm_describe') a.unshift(EX[t]); else a.push(EX[t]); actions.value=JSON.stringify(a,null,2);}
-</script>
+{% if rule.id %}<form method="post" action="/rules/{{ rule.id }}/delete" data-confirm="Delete {{ rule.name }}?">{% include "_csrf.html" %}<button class="danger">Delete this alert</button></form>{% endif %}
+<script type="application/json" id="data">{{ data|tojson }}</script>
 {% endblock %}

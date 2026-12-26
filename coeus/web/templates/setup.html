@@ -1,0 +1,23 @@
+{% extends "base.html" %}{% block title %}Set up{% endblock %}
+{% block bare %}
+<main class="door">
+  <div class="door-form">
+  {% if open %}<form method="post" action="/setup">
+    <div class="mark">{{ i.mark() }}Coeus</div>
+    <h1>Create your login</h1>
+    <p class="lead">This account is the admin. You add cameras, YouTube and email later, from inside.</p>
+    {% if error %}<div class="flash error" role="alert">{{ error }}</div>{% endif %}
+    {% include "_csrf.html" %}
+    <label for="username">Username</label><input type="text" id="username" name="username" value="{{ username or '' }}" autocomplete="username" autocapitalize="none" maxlength="64" required autofocus>
+    <label for="password">Password <span class="hint">8 characters or more</span></label><input type="password" id="password" name="password" autocomplete="new-password" minlength="8" required>
+    <label for="repeat">Password again</label><input type="password" id="repeat" name="repeat" autocomplete="new-password" minlength="8" required>
+    <button>Create login</button>
+  </form>{% else %}<div>
+    <div class="mark">{{ i.mark() }}Coeus</div>
+    <h1>Restart Coeus to set it up</h1>
+    <p class="lead">For safety, the setup page is open for {{ minutes }} minutes after Coeus starts. Restart the container, then reload this page.</p>
+  </div>{% endif %}
+  </div>
+  {% include "_door.html" %}
+</main>
+{% endblock %}

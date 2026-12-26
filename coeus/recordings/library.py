@@ -43,7 +43,7 @@ def rel_of(mount: Path, path: Path) -> str:
 
 def describe(mount: Path, path: Path) -> FolderInfo:
     rel = rel_of(mount, path)
-    name = path.name if rel else "/ (mounted path)"
+    name = path.name if rel else "All folders"
     if is_camera_folder(path):
         return FolderInfo(name, rel, "camera")
     n = len(list_camera_folders(path))

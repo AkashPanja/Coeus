@@ -7,18 +7,20 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="COEUS_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="COEUS_", env_file=".env", extra="ignore",
+                                      populate_by_name=True)
 
     secret_key: str = "change-me"
     admin_user: str = "admin"
     admin_password: str = ""
     data_dir: Path = Path("/data")
     recordings_dir: Path = Path("/recordings")
-    timezone: str = "Asia/Kolkata"
+    timezone: str = Field("UTC", validation_alias=AliasChoices("COEUS_TIMEZONE", "TZ"))
     session_max_age_days: int = 7
     # Base URL used when building links in notifications (e.g. https://nas.example:8765)
     public_url: str = ""
@@ -34,6 +36,11 @@ class Settings(BaseSettings):
     @property
     def work_dir(self) -> Path:
         return self.data_dir / "work"
+
+    @property
+    def own_recordings_dir(self) -> Path:
+        """Where Coeus records cameras that have no Surveillance Station folder."""
+        return self.data_dir / "recordings"
 
     @property
     def media_dir(self) -> Path:

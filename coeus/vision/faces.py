@@ -25,6 +25,12 @@ MODELS = {
         "https://huggingface.co/opencv/face_recognition_sface/resolve/main/"
         "face_recognition_sface_2021dec.onnx",
     ]),
+    "nanodet": ("object_detection_nanodet_2022nov.onnx", [
+        "https://github.com/opencv/opencv_zoo/raw/main/models/object_detection_nanodet/"
+        "object_detection_nanodet_2022nov.onnx",
+        "https://huggingface.co/opencv/object_detection_nanodet/resolve/main/"
+        "object_detection_nanodet_2022nov.onnx",
+    ]),
 }
 DEFAULT_THRESHOLD = 0.363  # SFace cosine-similarity threshold recommended by OpenCV
 

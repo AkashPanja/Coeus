@@ -58,7 +58,7 @@ def account_new(request: Request, next: str = "/youtube", user: User = Depends(a
 
 @router.post("/youtube/new")
 def account_create(request: Request, name: str = Form(...), client_json: str = Form(""),
-                   reuse_from: str = Form(""), daily_upload_limit: int = Form(6),
+                   reuse_from: str = Form(""), daily_upload_limit: int = Form(100),
                    next: str = Form("/youtube"), user: User = Depends(admin_user),
                    db: Session = DB):
     name = name.strip()[:128]
@@ -132,6 +132,8 @@ def account_connect(request: Request, aid: int, redirect_url: str = Form(...),
         return _start_auth(request, acct, next)
     try:
         acct.credentials = yt.finish_authorization(acct.client_config, verifier, redirect_url)
+        acct.auth_error = ""
+        archive.retry_waiting(db, acct)
     except Exception as err:  # noqa: BLE001
         flash(request, f"Google did not accept that: {err}", "error")
         return redirect(f"/youtube/{aid}/connect?next={quote(_safe_next(next))}")
@@ -155,6 +157,8 @@ def _run_test(db: Session, acct: YouTubeAccount) -> dict:
     result = yt.test_credentials(acct.credentials, save)
     db.refresh(acct)
     acct.last_test_ok = result["ok"]
+    if result["ok"]:
+        acct.auth_error = ""
     acct.last_test_at = datetime.now(timezone.utc)
     acct.last_test_detail = result["detail"]
     if result["channel_title"]:
@@ -180,7 +184,7 @@ def account_test(request: Request, aid: int, user: User = Depends(admin_user), d
 
 @router.post("/youtube/{aid}/update")
 def account_update(request: Request, aid: int, name: str = Form(...),
-                   daily_upload_limit: int = Form(6), user: User = Depends(admin_user),
+                   daily_upload_limit: int = Form(100), user: User = Depends(admin_user),
                    db: Session = DB):
     acct = db.get(YouTubeAccount, aid)
     if acct is None:
@@ -207,8 +211,8 @@ def account_delete(request: Request, aid: int, user: User = Depends(admin_user),
         db.delete(acct)
         msg = f"Removed {acct.name}"
         if affected:
-            msg += (f". Archiving turned off for {', '.join(c.name for c in affected)}: "
-                    "choose another account for them.")
+            msg += (f". {', '.join(c.name for c in affected)} won't be backed up until you choose "
+                    "another account.")
         flash(request, msg)
     return redirect("/youtube")
 
@@ -229,7 +233,7 @@ def library_page(request: Request, path: str | None = None, user: User = Depends
         here, children = library.browse(mount, browse_rel)
     except (library.OutsideMount, FileNotFoundError):
         here, children = library.browse(mount, "")
-    crumbs, acc = [("/ (mounted path)", "")], []
+    crumbs, acc = [("All folders", "")], []
     for part in [p for p in here.rel.split("/") if p]:
         acc.append(part)
         crumbs.append((part, "/".join(acc)))
@@ -249,6 +253,5 @@ def library_select(request: Request, path: str = Form(""), user: User = Depends(
         flash(request, str(err), "error")
         return redirect(f"/library?path={quote(path)}")
     ss.set_(db, "library.root", root)
-    flash(request, explanation + " Now choose a YouTube account for each camera you want "
-                                 "archived.")
+    flash(request, explanation + " Now add the cameras you want to see.")
     return redirect("/recordings")
