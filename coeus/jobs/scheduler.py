@@ -19,19 +19,23 @@ def build_scheduler(settings: Settings) -> BackgroundScheduler:
         at = str(ss.get(db, "archive.schedule_time") or "01:30")
     hh, mm = (int(x) for x in at.split(":"))
 
-    def daily():
-        archive.plan_yesterday(settings)
+    def tick():
+        # Also run between the daily times: it catches up on days missed while Coeus was off.
+        archive.plan_due(settings)
         archive.run_worker(settings)
 
-    sched.add_job(daily, CronTrigger(hour=hh, minute=mm), id="archive-daily",
-                  replace_existing=True, misfire_grace_time=6 * 3600, coalesce=True)
-    sched.add_job(archive.run_worker, "interval", minutes=10, args=[settings],
-                  id="archive-worker", replace_existing=True, max_instances=1, coalesce=True)
-    sched.add_job(archive.cleanup_events, CronTrigger(hour=4, minute=10), args=[settings],
+    sched.add_job(tick, CronTrigger(hour=hh, minute=mm, timezone=settings.timezone),
+                  id="archive-daily", replace_existing=True, misfire_grace_time=6 * 3600,
+                  coalesce=True)
+    sched.add_job(tick, "interval", minutes=10, id="archive-worker", replace_existing=True,
+                  max_instances=1, coalesce=True)
+    sched.add_job(archive.cleanup_events, CronTrigger(hour=4, minute=10,
+                                                      timezone=settings.timezone), args=[settings],
                   id="events-cleanup", replace_existing=True)
     return sched
 
 
 def reschedule_daily(sched: BackgroundScheduler, at: str) -> None:
     hh, mm = (int(x) for x in at.split(":"))
-    sched.reschedule_job("archive-daily", trigger=CronTrigger(hour=hh, minute=mm))
+    sched.reschedule_job("archive-daily", trigger=CronTrigger(hour=hh, minute=mm,
+                                                              timezone=sched.timezone))

@@ -7,7 +7,7 @@
 <input type="hidden" name="next" value="{{ next }}">
 <div class="row">
   <div><label>Name <span class="hint">for you, e.g. “Home channel”</span></label><input type="text" name="name" required></div>
-  <div><label>Max uploads per day</label><input type="number" name="daily_upload_limit" min="1" max="100" value="6"></div>
+  <div><label>Max uploads per day</label><input type="number" name="daily_upload_limit" min="1" max="100" value="100"><span class="hint">Google allows 100 a day per project.</span></div>
 </div>
 {% if reuse %}
 <label>Use the OAuth client of an existing account <span class="hint">same Google project, so the quota is shared; sign in with a different Google account in the next step</span></label>

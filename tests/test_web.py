@@ -136,7 +136,7 @@ def test_account_connect_and_test_flow(client, monkeypatch):
     assert "Home Cams" in client.get("/youtube").text
     j = client.post("/youtube/1/test", headers={"X-CSRF-Token": tok,
                                                "Accept": "application/json"}).json()
-    assert j["ok"] and j["quota"] == "0/6 uploads today"
+    assert j["ok"] and j["quota"] == "0/100 uploads today"
     # second account can reuse the first one's OAuth client (shared quota)
     r = client.post("/youtube/new", data={"csrf_token": tok, "name": "Office",
                                           "reuse_from": "1"}, follow_redirects=False)

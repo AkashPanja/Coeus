@@ -1,3 +1,4 @@
+import os
 from datetime import date, datetime, timedelta
 
 import pytest
@@ -164,3 +165,128 @@ def test_playlist_quota_error_does_not_reupload(planned, db, settings, monkeypat
     jobs = db.scalars(select(ArchiveJob).order_by(ArchiveJob.part)).all()
     assert uploads == [1] and jobs[0].status == "done" and "playlist" in jobs[0].error
     assert jobs[1].status == "pending"  # quota is out: stop for today
+
+
+# --- Footage that used to get lost or mistimed ---------------------------------------------
+
+def one_camera(db, folder="C", **kw):
+    a = YouTubeAccount(name="H", client_config=client("p"), credentials={"t": 1})
+    db.add(a)
+    db.flush()
+    db.add(Camera(name=folder, recording_folder=folder, archive_enabled=True,
+                  yt_account_id=a.id, **kw))
+    db.commit()
+    return a
+
+
+def jobs_of(db):
+    db.expire_all()
+    return db.scalars(select(ArchiveJob).order_by(ArchiveJob.day, ArchiveJob.part)).all()
+
+
+def test_unreadable_file_does_not_shift_the_times(db, settings, recordings, monkeypatch):
+    base = datetime(2025, 5, 16, 12, 0, 0)
+    for i in range(4):  # the second file is broken
+        make_segment(recordings, "C", base + timedelta(seconds=20 * i), 0 if i == 1 else 12)
+    one_camera(db)
+    archive.plan_day(db, settings, "C", DAY)
+    db.commit()
+    monkeypatch.setattr(yt, "build_service", lambda c, cb=None: object())
+    monkeypatch.setattr(archive, "add_to_camera_playlist", lambda *a: "PL")
+    desc = []
+    monkeypatch.setattr(yt, "upload_video",
+                        lambda s, p, t, d, *a, **k: desc.append(d) or "v")
+    archive.run_worker(settings)
+    job = jobs_of(db)[0]
+    assert [s["start"][11:] for s in job.segments] == ["12:00:00", "12:00:40", "12:01:00"]
+    assert abs(job.duration_s - 36) < 0.5
+    assert "00:24 12:01:00" in desc[0] and "12:00:20" not in desc[0]
+    assert "skipped 1 unreadable" in job.error or job.status == "done"
+
+
+def test_resolution_change_starts_a_new_part(db, settings, recordings):
+    import subprocess
+    base = datetime(2025, 5, 16, 12, 0, 0)
+    make_segment(recordings, "C", base, 2)
+    other = make_segment(recordings, "C", base + timedelta(seconds=2))
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                    "testsrc=size=320x240:rate=15:duration=2", "-pix_fmt", "yuv420p",
+                    str(other)], check=True)
+    os.utime(other, (1, 1))  # finished long ago
+    one_camera(db)
+    assert [len(j.segments) for j in archive.plan_day(db, settings, "C", DAY)] == [1, 1]
+
+
+def test_no_internet_keeps_the_part_queued(planned, db, settings, monkeypatch):
+    from google.auth.exceptions import TransportError
+
+    def offline(*a, **k):
+        raise TransportError("no internet")
+    monkeypatch.setattr(yt, "build_service", offline)
+    archive.run_worker(settings)
+    assert [j.status for j in jobs_of(db)] == ["merged", "pending"]  # one file on disk, not two
+    monkeypatch.setattr(yt, "build_service", lambda c, cb=None: object())
+    monkeypatch.setattr(archive, "add_to_camera_playlist", lambda *a: "PL")
+    monkeypatch.setattr(yt, "upload_video", lambda *a, **k: "v")
+    archive.run_worker(settings)
+    assert [j.status for j in jobs_of(db)] == ["done", "done"]
+
+
+def test_rejected_sign_in_stops_the_account_not_the_queue(planned, db, settings, monkeypatch):
+    def rejected(*a, **k):
+        raise yt.NotConnected("invalid_grant")
+    monkeypatch.setattr(yt, "build_service", rejected)
+    archive.run_worker(settings)
+    jobs = jobs_of(db)
+    assert [j.status for j in jobs] == ["merged", "pending"]
+    assert "reconnect" in jobs[1].error
+    assert "signed “Home” out" in archive.account_unavailable(db, db.get(YouTubeAccount, 1))
+
+
+def test_missing_merged_file_is_merged_again(planned, db, settings, monkeypatch):
+    planned[0].status, planned[0].output_path = "merged", "/nowhere/x.mp4"
+    db.commit()
+    assert archive.upload_job(settings, planned[0].id) == "unavailable"
+    assert jobs_of(db)[0].status == "pending"
+
+
+def test_cancel_gives_the_disk_space_back(planned, db, settings):
+    archive.merge_job(settings, planned[0].id)
+    job = jobs_of(db)[0]
+    assert any(settings.work_dir.rglob("*.mp4"))
+    archive.cancel_job(db, job)
+    assert not any(settings.work_dir.rglob("*.mp4")) and job.status == "cancelled"
+
+
+def test_missed_days_are_caught_up(db, settings, recordings):
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo("Asia/Kolkata")
+    for d in (14, 15, 16, 17):
+        make_segment(recordings, "C", datetime(2025, 5, d, 9, 0, 0))
+    one_camera(db)
+    days = lambda: sorted({j.day for j in jobs_of(db)})  # noqa: E731
+    archive.plan_due(settings, datetime(2025, 5, 15, 1, 0, tzinfo=tz))   # before 01:30
+    assert days() == []
+    archive.plan_due(settings, datetime(2025, 5, 15, 2, 0, tzinfo=tz))
+    assert days() == ["2025-05-14"]
+    # Off for two nights, back on in the afternoon.
+    archive.plan_due(settings, datetime(2025, 5, 17, 15, 0, tzinfo=tz))
+    assert days() == ["2025-05-14", "2025-05-15", "2025-05-16"]
+
+
+def test_unmounted_share_does_not_skip_the_day(db, settings, recordings):
+    from zoneinfo import ZoneInfo
+    now = datetime(2025, 5, 17, 2, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    one_camera(db)
+    archive.plan_due(settings, now)
+    db.expire_all()
+    assert ss.get(db, "archive.last_planned_day") == ""
+    make_segment(recordings, "C", datetime(2025, 5, 16, 9, 0, 0))
+    archive.plan_due(settings, now)
+    assert len(jobs_of(db)) == 1
+
+
+def test_daily_run_uses_the_configured_time_zone(settings, db):
+    from coeus.jobs.scheduler import build_scheduler
+    trigger = build_scheduler(settings).get_job("archive-daily").trigger
+    assert str(trigger.timezone) == "Asia/Kolkata"

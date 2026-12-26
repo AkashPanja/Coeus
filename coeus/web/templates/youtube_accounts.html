@@ -27,7 +27,7 @@
   </div>
   <form method="post" action="/youtube/{{ a.id }}/update" class="row" style="margin-top:8px">{% include "_csrf.html" %}
     <div><label>Name</label><input type="text" name="name" value="{{ a.name }}"></div>
-    <div><label>Max uploads per day <span class="hint">default quota ≈ 6</span></label><input type="number" min="1" max="100" name="daily_upload_limit" value="{{ a.daily_upload_limit }}"></div>
+    <div><label>Max uploads per day <span class="hint">Google allows 100 per project</span></label><input type="number" min="1" max="100" name="daily_upload_limit" value="{{ a.daily_upload_limit }}"></div>
     <div><label>&nbsp;</label><button class="small secondary">Save</button></div>
   </form>
 </div>

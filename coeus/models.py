@@ -19,8 +19,20 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     username: Mapped[str] = mapped_column(String(64), unique=True)
     password_hash: Mapped[str] = mapped_column(String(128))
-    is_admin: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Random per user and copied into the session cookie: changing it signs the user out
+    # everywhere, and a deleted user's cookie never fits whoever gets the same id next.
+    session_key: Mapped[str] = mapped_column(String(64), default="")
+    # What a viewer may see. Admins always see every camera.
+    all_cameras: Mapped[bool] = mapped_column(Boolean, default=True)
+    camera_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    def can_see(self, camera_id: int | None) -> bool:
+        if self.is_admin or self.all_cameras:
+            return True
+        return camera_id is not None and camera_id in (self.camera_ids or [])
 
 
 class Setting(Base):
@@ -70,10 +82,12 @@ class YouTubeAccount(Base):
     credentials: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     channel_title: Mapped[str] = mapped_column(String(256), default="")
     channel_id: Mapped[str] = mapped_column(String(64), default="")
-    daily_upload_limit: Mapped[int] = mapped_column(Integer, default=6)
+    daily_upload_limit: Mapped[int] = mapped_column(Integer, default=100)
     last_test_ok: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_test_detail: Mapped[str] = mapped_column(Text, default="")
+    # Set when Google rejects the saved sign-in; uploads wait until the account is reconnected.
+    auth_error: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     @property

@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from coeus.db import get_db
 from coeus.gate import DEFAULT_ACTION, METHODS, MODES, GateConfig
 from coeus.models import Camera, GateCheck, Person, User
-from coeus.security import admin_user, current_user
+from coeus.security import admin_user
 from coeus.vision import faces as fr
 from coeus.web.common import flash, redirect, render
 
@@ -154,7 +154,7 @@ async def gate_try_photo(request: Request, photo: UploadFile = File(...),
 
 
 @router.get("/media/gate/{cid}")
-def gate_image(cid: int, user: User = Depends(current_user), db: Session = DB):
+def gate_image(cid: int, user: User = Depends(admin_user), db: Session = DB):
     row = db.get(GateCheck, cid)
     if row is None or not row.snapshot_path or not Path(row.snapshot_path).exists():
         raise HTTPException(404)

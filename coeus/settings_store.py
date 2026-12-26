@@ -15,6 +15,7 @@ DEFAULTS: dict[str, Any] = {
     "archive.split_on_gaps": False,
     "archive.keep_merged": "delete",  # delete|keep
     "archive.settle_minutes": 5,
+    "archive.last_planned_day": "",  # YYYY-MM-DD; days after it are still to be queued
     # Recordings library: folder (relative to the mounted path) that holds the camera folders
     "library.root": "",
     # YouTube (accounts live in their own table; quota state is keyed by OAuth client id)

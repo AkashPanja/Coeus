@@ -21,7 +21,7 @@ from coeus.models import (ActionLog, ArchiveJob, Camera, Event, FaceSample, Pers
                           YouTubeAccount, Zone)
 from coeus.recordings.synology import list_camera_folders, summarize_days
 from coeus.security import (admin_user, authenticate, current_user, hash_password, throttle,
-                            verify_password)
+                            new_session_key, start_session, verify_password)
 from coeus.services import rule_view
 from coeus.vision import faces as fr
 from coeus.web.common import flash, redirect, render
@@ -50,6 +50,18 @@ def accounts_of(db: Session) -> list[YouTubeAccount]:
     return list(db.scalars(select(YouTubeAccount).order_by(YouTubeAccount.name)))
 
 
+def visible_cameras(db: Session, user: User) -> list[Camera]:
+    return [c for c in db.scalars(select(Camera).order_by(Camera.name)) if user.can_see(c.id)]
+
+
+def visible_events(user: User):
+    """Events of the cameras this user may see (events of deleted cameras: full access only)."""
+    q = select(Event)
+    if not (user.is_admin or user.all_cameras):
+        q = q.where(Event.camera_id.in_(user.camera_ids or []))
+    return q
+
+
 def _bg(fn, *args) -> None:
     threading.Thread(target=fn, args=args, daemon=True).start()
 
@@ -74,9 +86,8 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
         return render(request, "login.html", next=next, user=None,
                       error="Invalid username or password.")
     throttle.reset(ip, username)
-    csrf = request.session.get("csrf")
-    request.session.clear()
-    request.session.update({"uid": user.id, "csrf": csrf})
+    user.last_login_at = datetime.now(timezone.utc)
+    start_session(request, user)
     return redirect(_safe_next(next))
 
 
@@ -261,6 +272,8 @@ def camera_test_stream(url: str = Form(...), user: User = Depends(admin_user)):
 @router.get("/cameras/{cam_id}/snapshot.jpg")
 def camera_snapshot(request: Request, cam_id: int, user: User = Depends(current_user),
                     db: Session = Depends(get_db, scope="function")):
+    if not user.can_see(cam_id):
+        raise HTTPException(404)
     mon = rt(request).monitors.get(cam_id)
     data = mon.latest_jpeg() if mon else None
     if data is None:
@@ -392,6 +405,8 @@ def archive_day(request: Request, folder: str, day: str, replan: str = Form(""),
         return redirect("/recordings")
     try:
         d = date.fromisoformat(day)
+        if d >= rt(request).now_local().date():
+            raise ValueError("That day isn't over yet. It is uploaded after midnight, all of it.")
         jobs = archive.plan_day(db, s, folder, d, replace=bool(replan))
     except ValueError as err:
         flash(request, str(err), "error")
@@ -430,7 +445,7 @@ def job_cancel(request: Request, job_id: int, user: User = Depends(admin_user),
                db: Session = Depends(get_db, scope="function")):
     job = db.get(ArchiveJob, job_id)
     if job and job.status in ("pending", "merged", "failed"):
-        job.status = "cancelled"
+        archive.cancel_job(db, job)
     return redirect("/jobs")
 
 
@@ -542,7 +557,7 @@ def person_delete(request: Request, pid: int, user: User = Depends(admin_user),
 
 
 @router.get("/media/faces/{sid}")
-def face_image(sid: int, user: User = Depends(current_user), db: Session = Depends(get_db, scope="function")):
+def face_image(sid: int, user: User = Depends(admin_user), db: Session = Depends(get_db, scope="function")):
     s = db.get(FaceSample, sid)
     if s is None or not Path(s.image_path).exists():
         raise HTTPException(404)
@@ -661,7 +676,7 @@ def events(request: Request, camera: int | None = None, person: int | None = Non
            type: str = "", day: str = "", page: int = 1,
            user: User = Depends(current_user), db: Session = Depends(get_db, scope="function")):
     request.state.user = user
-    q = select(Event)
+    q = visible_events(user)
     if camera:
         q = q.where(Event.camera_id == camera)
     if person:
@@ -683,7 +698,7 @@ def events(request: Request, camera: int | None = None, person: int | None = Non
         for lg in db.scalars(select(ActionLog).where(ActionLog.event_id.in_([e.id for e in rows]))):
             logs.setdefault(lg.event_id, []).append(lg)
     return render(request, "events.html", events=rows, logs=logs, page=page, per=per,
-                  cams=db.scalars(select(Camera).order_by(Camera.name)).all(),
+                  cams=visible_cameras(db, user),
                   people=db.scalars(select(Person).order_by(Person.name)).all(),
                   event_types=EVENT_TYPES,
                   f={"camera": camera, "person": person, "type": type, "day": day})
@@ -694,7 +709,7 @@ def event_image(eid: int, kind: str, user: User = Depends(current_user),
                 db: Session = Depends(get_db, scope="function")):
     ev = db.get(Event, eid)
     path = (ev.snapshot_path if kind == "snapshot" else ev.face_path) if ev else ""
-    if not path or not Path(path).exists():
+    if not path or not user.can_see(ev.camera_id) or not Path(path).exists():
         raise HTTPException(404)
     return FileResponse(path, media_type="image/jpeg")
 
@@ -819,22 +834,82 @@ def users_page(request: Request, user: User = Depends(current_user),
                db: Session = Depends(get_db, scope="function")):
     request.state.user = user
     users = db.scalars(select(User).order_by(User.username)).all() if user.is_admin else [user]
-    return render(request, "users.html", users=users)
+    return render(request, "users.html", users=users,
+                  cams=db.scalars(select(Camera).order_by(Camera.name)).all()
+                  if user.is_admin else [])
+
+
+def _apply_access(target: User, form) -> None:
+    """Role and camera access from the user form."""
+    target.is_admin = form.get("role") == "admin"
+    target.all_cameras = target.is_admin or form.get("cameras") != "some"
+    target.camera_ids = [] if target.all_cameras else sorted(
+        int(x) for x in form.getlist("camera_ids") if str(x).isdigit())
 
 
 @router.post("/users")
-def user_create(request: Request, username: str = Form(...), password: str = Form(...),
-                is_admin: str = Form(""), user: User = Depends(admin_user),
-                db: Session = Depends(get_db, scope="function")):
-    username = username.strip()
+async def user_create(request: Request, user: User = Depends(admin_user),
+                      db: Session = Depends(get_db, scope="function")):
+    form = await request.form()
+    username = str(form.get("username") or "").strip()[:64]
+    password = str(form.get("password") or "")
     if len(password) < 8 or not username:
         flash(request, "Username required and password must be at least 8 characters", "error")
     elif db.scalar(select(User).where(User.username == username)):
         flash(request, "User already exists", "error")
     else:
-        db.add(User(username=username, password_hash=hash_password(password),
-                    is_admin=is_admin == "on"))
+        new = User(username=username, password_hash=hash_password(password),
+                   session_key=new_session_key())
+        _apply_access(new, form)
+        db.add(new)
         flash(request, f"Created user {username}")
+    return redirect("/users")
+
+
+@router.post("/users/{uid}/access")
+async def user_access(request: Request, uid: int, user: User = Depends(admin_user),
+                      db: Session = Depends(get_db, scope="function")):
+    """Change what someone may see and do. You can't change your own role, so there is always
+    at least one admin."""
+    form = await request.form()
+    u = db.get(User, uid)
+    if u is None:
+        raise HTTPException(404)
+    if u.id == user.id:
+        flash(request, "You can't change your own role. Ask another admin.", "error")
+    else:
+        _apply_access(u, form)
+        flash(request, f"Saved access for {u.username}")
+    return redirect("/users")
+
+
+@router.post("/users/{uid}/password")
+def user_reset_password(request: Request, uid: int, password: str = Form(...),
+                        user: User = Depends(admin_user),
+                        db: Session = Depends(get_db, scope="function")):
+    u = db.get(User, uid)
+    if u is None:
+        raise HTTPException(404)
+    if len(password) < 8:
+        flash(request, "The password must be at least 8 characters", "error")
+    else:
+        u.password_hash, u.session_key = hash_password(password), new_session_key()
+        if u.id == user.id:
+            start_session(request, u)
+        flash(request, f"New password set for {u.username}, who is signed out everywhere")
+    return redirect("/users")
+
+
+@router.post("/users/{uid}/sign-out")
+def user_sign_out(request: Request, uid: int, user: User = Depends(admin_user),
+                  db: Session = Depends(get_db, scope="function")):
+    u = db.get(User, uid)
+    if u is None:
+        raise HTTPException(404)
+    u.session_key = new_session_key()
+    if u.id == user.id:
+        start_session(request, u)
+    flash(request, f"Signed {u.username} out on every {'other ' if u.id == user.id else ''}device")
     return redirect("/users")
 
 
@@ -859,8 +934,9 @@ def change_password(request: Request, current: str = Form(...), new: str = Form(
     elif len(new) < 8:
         flash(request, "New password must be at least 8 characters", "error")
     else:
-        u.password_hash = hash_password(new)
-        flash(request, "Password changed")
+        u.password_hash, u.session_key = hash_password(new), new_session_key()
+        start_session(request, u)
+        flash(request, "Password changed. Your other devices are signed out.")
     return redirect("/users")
 
 
@@ -872,4 +948,4 @@ def api_status(request: Request, user: User = Depends(current_user)):
     return {cid: {"state": m.status.state, "error": m.status.error,
                   "fps": round(m.status.fps, 1), "last_frame_at": m.status.last_frame_at,
                   "last_event_at": m.status.last_event_at}
-            for cid, m in runtime.monitors.monitors.items()}
+            for cid, m in runtime.monitors.monitors.items() if user.can_see(cid)}

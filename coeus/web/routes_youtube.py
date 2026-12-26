@@ -58,7 +58,7 @@ def account_new(request: Request, next: str = "/youtube", user: User = Depends(a
 
 @router.post("/youtube/new")
 def account_create(request: Request, name: str = Form(...), client_json: str = Form(""),
-                   reuse_from: str = Form(""), daily_upload_limit: int = Form(6),
+                   reuse_from: str = Form(""), daily_upload_limit: int = Form(100),
                    next: str = Form("/youtube"), user: User = Depends(admin_user),
                    db: Session = DB):
     name = name.strip()[:128]
@@ -132,6 +132,7 @@ def account_connect(request: Request, aid: int, redirect_url: str = Form(...),
         return _start_auth(request, acct, next)
     try:
         acct.credentials = yt.finish_authorization(acct.client_config, verifier, redirect_url)
+        acct.auth_error = ""
     except Exception as err:  # noqa: BLE001
         flash(request, f"Google did not accept that: {err}", "error")
         return redirect(f"/youtube/{aid}/connect?next={quote(_safe_next(next))}")
@@ -155,6 +156,8 @@ def _run_test(db: Session, acct: YouTubeAccount) -> dict:
     result = yt.test_credentials(acct.credentials, save)
     db.refresh(acct)
     acct.last_test_ok = result["ok"]
+    if result["ok"]:
+        acct.auth_error = ""
     acct.last_test_at = datetime.now(timezone.utc)
     acct.last_test_detail = result["detail"]
     if result["channel_title"]:
@@ -180,7 +183,7 @@ def account_test(request: Request, aid: int, user: User = Depends(admin_user), d
 
 @router.post("/youtube/{aid}/update")
 def account_update(request: Request, aid: int, name: str = Form(...),
-                   daily_upload_limit: int = Form(6), user: User = Depends(admin_user),
+                   daily_upload_limit: int = Form(100), user: User = Depends(admin_user),
                    db: Session = DB):
     acct = db.get(YouTubeAccount, aid)
     if acct is None:
