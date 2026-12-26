@@ -6,3 +6,4 @@ data/
 *.db
 .env
 sample-volume/
+graphify-out/
