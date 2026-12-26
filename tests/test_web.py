@@ -182,7 +182,7 @@ def test_camera_rule_and_settings_flow(client):
         "event_types": ["face_known"], "camera_ids": ["1"], "zone_names": ["gate"],
         "person_ids": ["1"], "days": ["0", "6"], "time_start": "22:00", "time_end": "06:00",
         "cooldown_s": "60", "actions": '[{"type": "webhook", "url": "http://127.0.0.1:9/x"}]'})
-    assert "Saved rule Known at gate" in r.text
+    assert "Saved alert Known at gate" in r.text
     r = client.post("/rules/save", data={"csrf_token": tok, "name": "Bad", "actions": "{nope"})
     assert "The actions could not be read" in r.text
 
@@ -228,3 +228,32 @@ def test_only_one_camera_watched_live(client):
     from coeus.models import Camera
     with session_scope() as db:
         assert [c.name for c in db.query(Camera).filter(Camera.monitor_enabled)] == ["Street"]
+
+
+def test_event_filter_takes_the_empty_choices_of_its_form(client):
+    """The form sends every field, also the ones left on "every camera" and "anyone"."""
+    login(client)
+    r = client.get("/events?camera=&type=motion&person=&day=")
+    assert r.status_code == 200 and "Nothing matches" in r.text
+    assert client.get("/events?camera=1&type=&person=2&day=2025-05-16").status_code == 200
+
+
+def test_a_mistyped_address_gets_a_page(client):
+    login(client)
+    r = client.get("/persons/abc", headers={"Accept": "text/html"})
+    assert r.status_code == 404 and "nothing here" in r.text
+    assert client.get("/api/timeline?day=x").status_code in (400, 422)
+
+
+def test_ai_that_cannot_start_says_why(client):
+    login(client)
+    r = client.post("/settings", data={"csrf_token": csrf(client, "/settings"), "then": "ai",
+                                       "ai_provider": "custom"})
+    assert "it needs an address and the name of a model" in r.text
+
+
+def test_wrong_google_file_keeps_the_name(client):
+    login(client)
+    r = client.post("/youtube/new", data={"csrf_token": csrf(client, "/youtube/new"),
+                                          "name": "Home & garden", "client_json": "not json"})
+    assert "paste all of it" in r.text and 'value="Home &amp; garden"' in r.text

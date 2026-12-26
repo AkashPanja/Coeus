@@ -6,7 +6,7 @@
 <form method="post" action="/youtube/new" class="card">{% include "_csrf.html" %}
 <input type="hidden" name="next" value="{{ next }}">
 <div class="row">
-  <div><label for="n">Name <span class="hint">only you see it</span></label><input type="text" id="n" name="name" required placeholder="Home channel"></div>
+  <div><label for="n">Name <span class="hint">only you see it</span></label><input type="text" id="n" name="name" value="{{ typed_name }}" required placeholder="Home channel"></div>
   <div><label>Max uploads per day</label><input type="number" name="daily_upload_limit" min="1" max="100" value="100"><span class="hint">Google allows 100 a day per project.</span></div>
 </div>
 {% if reuse %}

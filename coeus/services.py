@@ -105,11 +105,13 @@ class Runtime:
     def llm(self) -> LLMProvider | None:
         cfg = self._config()
         name, conf = ss.llm_choice(cfg)
+        self.llm_error = ""
         try:
             return get_provider(name, conf.get("model") or "", conf.get("api_key") or "",
                                 conf.get("base_url") or "",
                                 int(cfg.get("llm.max_calls_per_hour") or 60))
-        except Exception:  # noqa: BLE001
+        except Exception as err:  # noqa: BLE001
+            self.llm_error = str(err)
             log.exception("could not create the AI provider")
             return None
 

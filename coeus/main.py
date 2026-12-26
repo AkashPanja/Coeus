@@ -6,6 +6,8 @@ import time
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -92,6 +94,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if routes_setup.needed():
             return RedirectResponse("/setup", status_code=303)
         return RedirectResponse(f"/login?next={request.url.path}", status_code=303)
+
+    @app.exception_handler(RequestValidationError)
+    async def _wrong_address(request: Request, exc: RequestValidationError):
+        if request.method == "GET" and not request.url.path.startswith(("/api/", "/media/")):
+            return await _error_page(request, StarletteHTTPException(404))
+        return await request_validation_exception_handler(request, exc)
 
     @app.exception_handler(StarletteHTTPException)
     async def _error_page(request: Request, exc: StarletteHTTPException):

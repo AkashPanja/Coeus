@@ -68,5 +68,7 @@
 </form>
 <script>
 (()=>{const r=[...document.querySelectorAll('[name=ai_provider]')],s=()=>document.querySelectorAll('.ai-set').forEach(d=>d.hidden=!r.some(x=>x.checked&&x.value===d.dataset.for));r.forEach(x=>x.onchange=s);s()})();
+// The answer to a test belongs next to its button, not at the top of a long page.
+(()=>{const f=document.querySelector('.flash'),c=location.hash&&document.getElementById(location.hash.slice(1)),b=c&&c.querySelector('[name=then]');if(!f||!b)return;b.after(f);f.style.marginTop='14px';addEventListener('load',()=>setTimeout(()=>f.scrollIntoView({block:'center'}),60))})();
 </script>
 {% endblock %}

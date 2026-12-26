@@ -22,6 +22,6 @@ document.addEventListener('DOMContentLoaded', () => {
 window.csrf = () => document.querySelector('meta[name=csrf-token]').content;
 window.postForm = async (url, data = {}) => {
   const body = data instanceof FormData ? data : Object.entries(data).reduce((f, [k, v]) => (f.append(k, v), f), new FormData());
-  try { const r = await fetch(url, {method: 'POST', body, headers: {'X-CSRF-Token': csrf(), Accept: 'application/json'}}); return await r.json(); }
+  try { const r = await fetch(url, {method: 'POST', body, headers: {'X-CSRF-Token': csrf(), Accept: 'application/json'}}); const j = await r.json(), why = typeof j.detail === 'string' ? j.detail : 'Something in the form isn’t filled in right.'; return r.ok ? j : {ok: false, error: why, detail: why}; }
   catch { return {ok: false, error: 'Coeus didn’t answer. Try again.', detail: 'Coeus didn’t answer. Try again.'}; }
 };

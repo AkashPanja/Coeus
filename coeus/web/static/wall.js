@@ -104,7 +104,7 @@ const place = t => { const at = spot(t); if (Math.abs(t.video.currentTime - at) 
 
 function sync(t) {                                    // put one tile on the clock
   const v = t.video;
-  t.el.classList.toggle('is-live', S.live && t.mode === 'live' && v.readyState > 2);
+  t.el.classList.toggle('is-live', S.live && S.playing && t.mode === 'live' && v.readyState > 2);
   if (S.live) return syncLive(t);
   if (t.mode === 'live') clear(t);
   const [clip, next] = clipAt(t.cam.id, S.T);
@@ -130,7 +130,7 @@ function sync(t) {                                    // put one tile on the clo
 }
 let hlsLib;
 function syncLive(t) {
-  if (t.mode === 'live') { if (t.video.readyState > 2) { say(t, ''); t.el.classList.remove('wait'); if (t.video.paused) t.video.play().catch(() => {}); } return; }
+  if (t.mode === 'live') { if (!S.playing) return; if (t.video.readyState > 2) { say(t, ''); t.el.classList.remove('wait'); if (t.video.paused) t.video.play().catch(() => {}); } return; }
   clear(t); t.mode = 'live';
   if (!t.cam.live) return say(t, 'No live stream set up');
   say(t, ''); t.el.classList.add('wait');
@@ -147,7 +147,7 @@ function syncLive(t) {
   }, fail);
 }
 function tool(t, what) {
-  if (what === 'full') { const p = $('.pic', t.el); document.fullscreenElement ? document.exitFullscreen() : p.requestFullscreen?.(); }
+  if (what === 'full') { const p = $('.pic', t.el); document.fullscreenElement ? document.exitFullscreen() : p.requestFullscreen ? p.requestFullscreen() : t.video.webkitEnterFullscreen?.(); }
   if (what === 'sound') { S.sound = S.sound === t.cam.id ? 0 : t.cam.id; for (const x of tiles) { x.video.muted = x.cam.id !== S.sound; $('[data-t=sound]', x.el).innerHTML = icon(x.video.muted ? 'mute' : 'sound'); } }
   if (what === 'photo' && t.video.videoWidth) {
     const side = t.cam.rotate % 180 !== 0, w = t.video.videoWidth, h = t.video.videoHeight, c = document.createElement('canvas');
@@ -268,15 +268,17 @@ function toEvent(dir) {
   if (near) return seek(near.t - 2);
   if (dir < 0) { const d = [...recorded].sort().filter(x => x < local(S.T).day).pop(); if (d) loadDay(d).then(x => { const e = events.filter(e => e.t < S.T - 3).pop(); if (e) seek(e.t - 2); }); }
 }
+// Recordings trail the live picture by a file, so going back from live starts at the newest one.
+const newest = () => Math.max(0, ...tiles.map(t => { const c = (lanes.get(t.cam.id) || []).at(-1); return c ? c[1] + c[2] : 0; })) || S.T;
 const act = {
-  play() { if (S.live) { setLive(false); S.playing = false; } else S.playing = !S.playing; ui(); tick(true); },
-  back() { const t = S.T; setLive(false); setT(t - 10); }, fwd() { setLive(false); setT(S.T + 10); },
-  prev() { toEvent(-1); }, next() { toEvent(1); }, live() { setLive(!S.live); }
+  play() { S.playing = !S.playing; if (S.live) tiles.forEach(t => { if (!S.playing) t.video.pause(); }); ui(); tick(true); },
+  back() { const t = S.live ? Math.min(S.T, newest()) : S.T; setLive(false); setT(t - 10); }, fwd() { setLive(false); setT(S.T + 10); },
+  prev() { toEvent(-1); }, next() { toEvent(1); }, live() { if (S.live && !S.playing) act.play(); else setLive(true); }
 };
 $('#deck').addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b) act[b.dataset.do](); });
 const rates = [.5, 1, 2, 4, 8];
 $('#speeds').append(...rates.map(r => Object.assign(document.createElement('button'), {textContent: r + '×', onclick() {
-  S.rate = phone.matches ? rates[(rates.indexOf(S.rate) + 1) % rates.length] : r; if (S.live) setLive(false); ui(); }})));
+  S.rate = phone.matches ? rates[(rates.indexOf(S.rate) + 1) % rates.length] : r; ui(); }})));
 document.addEventListener('keydown', e => {
   if (e.target.matches('input,textarea,select') || e.metaKey || e.ctrlKey || e.altKey) return;
   const k = {' ': 'play', k: 'play', ArrowLeft: 'back', ArrowRight: 'fwd', p: 'prev', n: 'next', l: 'live'}[e.key];
@@ -287,8 +289,8 @@ document.addEventListener('keydown', e => {
 });
 function ui() {
   const b = $('[data-do=play]'); b.innerHTML = icon(S.playing ? 'pause' : 'play'); b.setAttribute('aria-label', S.playing ? 'Pause' : 'Play');
-  const l = $('[data-do=live]'); l.classList.toggle('on', S.live); l.setAttribute('aria-pressed', S.live);
-  [...$('#speeds').children].forEach((x, i) => x.classList.toggle('on', rates[i] === S.rate));
+  const l = $('[data-do=live]'); const on = S.live && S.playing; l.classList.toggle('on', on); l.setAttribute('aria-pressed', on);
+  [...$('#speeds').children].forEach((x, i) => { x.classList.toggle('on', rates[i] === S.rate); x.disabled = S.live; });
 }
 
 /* ---- calendar and events ---- */
@@ -333,7 +335,7 @@ function markNear() {
 function want() { for (const t of new Set([local(S.T).day, local(S.T - S.span * .7).day, local(Math.min(now(), S.T + S.span * .7)).day])) if (!days.has(t)) loadDay(t); }
 let last = performance.now(), shown = '', held = 0;
 function tick(force) {
-  if (S.live) S.T = now();
+  if (S.live && S.playing) S.T = now();
   const l = local(S.T);
   if (l.hms + l.day !== shown || force) {
     shown = l.hms + l.day; $('#clock b').textContent = l.hms; $('#clock small').textContent = longDay.format(new Date(S.T * 1000)); dirty = true;

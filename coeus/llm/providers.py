@@ -180,7 +180,7 @@ class ChatCompletionsProvider(LLMProvider):
                          full_address(base_url or entry.base_url), per_hour)
         self.name = name
         if not self.base_url or not self.model:
-            raise ValueError("this provider needs an address and a model name")
+            raise ValueError("it needs an address and the name of a model.")
         # Newer hosted models think before they answer and count that against the limit, and
         # they only accept the new name of it. Local servers know the old name.
         self.limit = ({"max_completion_tokens": 2000} if name in ("openai", "openrouter", "grok")

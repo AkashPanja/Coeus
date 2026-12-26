@@ -105,7 +105,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   cam.onchange=()=>{chosen='';draw()};pic.onclick=edit;draw();
   const all=document.querySelector('[name=who]'),ppl=[...document.querySelectorAll('[name=person_ids]')],sync=()=>ppl.forEach(p=>p.disabled=all.checked);all.onchange=sync;sync();
   const m=document.getElementById('meth'),ai=()=>{document.getElementById('ai').hidden=document.getElementById('ainote').hidden=m.value==='local'};m.onchange=ai;ai();
-  const c=document.getElementById('copy');if(c)c.onclick=async()=>{const h=document.getElementById('hook');try{await navigator.clipboard.writeText(h.value)}catch{h.select();document.execCommand('copy')}c.textContent='Copied';setTimeout(()=>c.textContent='Copy',1600)};
+  const c=document.getElementById('copy');if(c)c.onclick=async()=>{const h=document.getElementById('hook');try{await Promise.race([navigator.clipboard.writeText(h.value),new Promise((_,no)=>setTimeout(no,800))])}catch{h.select();document.execCommand('copy')}c.textContent='Copied';setTimeout(()=>c.textContent='Copy',1600)};
 });
 </script>
 {% endif %}

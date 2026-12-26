@@ -44,7 +44,8 @@ def accounts_page(request: Request, user: User = Depends(admin_user), db: Sessio
 
 
 @router.get("/youtube/new")
-def account_new(request: Request, next: str = "/youtube", user: User = Depends(admin_user),
+def account_new(request: Request, next: str = "/youtube", name: str = "",
+                user: User = Depends(admin_user),
                 db: Session = DB):
     request.state.user = user
     accounts = list(db.scalars(select(YouTubeAccount).order_by(YouTubeAccount.name)))
@@ -52,7 +53,7 @@ def account_new(request: Request, next: str = "/youtube", user: User = Depends(a
     for a in accounts:
         if a.client_id and a.client_id not in clients:
             clients[a.client_id] = a
-    return render(request, "youtube_new.html", next=_safe_next(next),
+    return render(request, "youtube_new.html", next=_safe_next(next), typed_name=name[:128],
                   reuse=list(clients.values()))
 
 
@@ -62,9 +63,9 @@ def account_create(request: Request, name: str = Form(...), client_json: str = F
                    next: str = Form("/youtube"), user: User = Depends(admin_user),
                    db: Session = DB):
     name = name.strip()[:128]
-    back = f"/youtube/new?next={quote(_safe_next(next))}"
+    back = f"/youtube/new?next={quote(_safe_next(next))}&name={quote(name)}"
     if not name or db.scalar(select(YouTubeAccount).where(YouTubeAccount.name == name)):
-        flash(request, "Give the account a unique name", "error")
+        flash(request, "Give the account a name that no other account has.", "error")
         return redirect(back)
     try:
         if reuse_from.isdigit() and not client_json.strip():
@@ -75,7 +76,7 @@ def account_create(request: Request, name: str = Form(...), client_json: str = F
         else:
             cfg = yt.normalise_client_config(client_json)
     except ValueError as err:
-        flash(request, f"OAuth client: {err}", "error")
+        flash(request, f"That isn't the file from Google: {err}", "error")
         return redirect(back)
     acct = YouTubeAccount(name=name, client_config=cfg,
                           daily_upload_limit=max(1, min(100, daily_upload_limit)))

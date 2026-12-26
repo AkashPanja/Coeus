@@ -408,13 +408,14 @@ def job_cancel(request: Request, job_id: int, user: User = Depends(admin_user),
     job = db.get(ArchiveJob, job_id)
     if job and job.status in ("pending", "merged", "failed"):
         archive.cancel_job(db, job)
+        flash(request, f"Cancelled the backup of {job.camera_folder}, {job.day}.")
     return redirect("/jobs")
 
 
 @router.post("/jobs/run")
 def jobs_run(request: Request, user: User = Depends(admin_user)):
     _bg(archive.run_worker, settings_of(request))
-    flash(request, "Worker started")
+    flash(request, "Uploading what is waiting. Reload this page to see how it goes.")
     return redirect("/jobs")
 
 
@@ -580,7 +581,7 @@ async def rule_save(request: Request, user: User = Depends(admin_user),
     if not rid:
         db.add(rule)
     db.flush()
-    flash(request, f"Saved rule {rule.name}")
+    flash(request, f"Saved alert {rule.name}.")
     return redirect("/automations")
 
 
@@ -615,10 +616,12 @@ def rule_test(request: Request, rid: int, user: User = Depends(admin_user),
 # --- Events -------------------------------------------------------------------
 
 @router.get("/events")
-def events(request: Request, camera: int | None = None, person: int | None = None,
+def events(request: Request, camera: str = "", person: str = "",
            type: str = "", day: str = "", page: int = 1,
            user: User = Depends(current_user), db: Session = Depends(get_db, scope="function")):
     request.state.user = user
+    # The filter form sends the empty choices too.
+    camera, person = (int(x) if x.isdigit() else None for x in (camera, person))
     q = visible_events(user)
     if camera:
         q = q.where(Event.camera_id == camera)
@@ -806,6 +809,8 @@ def _try_mail(request: Request) -> tuple[bool, str]:
 
 def _try_ai(request: Request) -> tuple[bool, str]:
     provider = rt(request).llm()
+    if provider is None and rt(request).llm_error:
+        return False, f"This AI can't be used: {rt(request).llm_error}"
     if provider is None:
         return False, "Choose an AI provider, and fill in its address and model where asked."
     import cv2

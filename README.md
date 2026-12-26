@@ -40,11 +40,20 @@ closes after 30 minutes; restart the container to open it again.
 **On a Synology**, copy the folder to the NAS, edit `.env`, then in Container Manager choose
 Project, Create, pick the folder and build.
 
-**Updating:** `git pull`, then `docker compose up -d --build`. The database is upgraded on start
-and nothing in it is lost. Keep a copy of `DATA_PATH` first anyway.
+**Updating:** back up the data folder, then `git pull` and `docker compose up -d --build`. The
+database is upgraded on start and nothing in it is lost.
 
-**Updating from the first version:** `TZ` must now be in `.env`. Before, it was fixed in
-`docker-compose.yml`.
+**Updating a copy from before 27 December 2026:** the history of this repository was rewritten that
+day, so `git pull` fails in an older copy. Start from a fresh one:
+
+1. Back up the data folder (`/volume1/docker/coeus` by default).
+2. Move the old folder aside and clone or download Coeus again. Put your old `.env` in the new folder.
+3. Add `TZ=` with your time zone to `.env`. It used to be fixed in `docker-compose.yml`.
+4. If you changed folders or the port in the old `docker-compose.yml`, put them in `.env` instead:
+   `RECORDINGS_PATH`, `DATA_PATH` and `PORT`.
+5. Set `COEUS_PUBLIC_URL` in `.env` to the address you open Coeus at. The old `docker-compose.yml`
+   filled one in; now it is empty unless you set it, and links to pictures in emails and webhooks need it.
+6. `docker compose up -d --build`. Your logins, cameras, people and settings are still there.
 
 ## Set it up
 

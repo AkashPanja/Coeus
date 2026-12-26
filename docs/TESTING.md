@@ -36,6 +36,8 @@ The last line says `5 passed, 0 failed`.
 | Automations | Delete its region | It says it stopped and asks for another region |
 | People | Upload a photo with no face, or with two | It says what is wrong with it |
 | Settings | Enter a key, save, reload | The key is masked |
+| Events | Choose a kind, a camera, a day | The list narrows; "Every camera" brings all back |
+| Wall | From live: Pause, Live, Back 10 seconds | The picture freezes, carries on, then the newest recording plays |
 | Settings, emails | Save and send a test, with a wrong password | It shows the mail server's answer |
 
 ## Part B: at home

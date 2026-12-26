@@ -46,10 +46,16 @@ def _flow(client_config: dict, code_verifier: str | None = None):
 
 
 def normalise_client_config(raw: str | dict) -> dict:
-    cfg = json.loads(raw) if isinstance(raw, str) else raw
+    try:
+        cfg = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        cfg = None
+    if not isinstance(cfg, dict):
+        raise ValueError("open the file you downloaded in a text editor and paste all of it, "
+                         "from { to }.")
     if "installed" not in cfg and "web" not in cfg:
-        raise ValueError("Expected a Google OAuth client JSON with an 'installed' section "
-                         "(create an OAuth client of type 'Desktop app').")
+        raise ValueError("it has no 'installed' section. Create an OAuth client of type "
+                         "'Desktop app' and paste its file.")
     return cfg
 
 
@@ -66,7 +72,8 @@ def extract_code(pasted: str) -> str:
     if pasted.startswith("http"):
         qs = parse_qs(urlparse(pasted).query)
         if "error" in qs:
-            raise ValueError(f"Google returned an error: {qs['error'][0]}")
+            raise ValueError(f"the sign-in was refused there ({qs['error'][0]}). Sign in again and "
+                             "allow everything it asks.")
         if "code" not in qs:
             raise ValueError("No 'code' parameter in the pasted URL")
         return qs["code"][0]
