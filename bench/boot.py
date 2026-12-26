@@ -9,7 +9,7 @@ async def run_sync(fn, *a, **k): return fn(*a)
 anyio.to_thread.run_sync = run_sync
 import starlette.concurrency
 def t_start(self):
-    if self.name in ("live-sweeper",): return
+    if self.name == "live-sweeper" or self.name[:4] in ("cam-", "rec-"): LOG.append("start " + self.name); return
     async def go():
         await asyncio.sleep(.05)
         try: self.run()
