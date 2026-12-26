@@ -89,6 +89,14 @@ class T(httpx.BaseTransport):
     def handle_request(self, req): return reply(req)
 httpx.HTTPTransport = T
 import httpx._client; httpx._client.HTTPTransport = T
+try:
+    import httpx2, httpx2._client
+    class T2(httpx2.BaseTransport):
+        def __init__(self, *a, **k): pass
+        def handle_request(self, req):
+            r = reply(req); return httpx2.Response(r.status_code, headers=dict(r.headers), content=r.content, request=req)
+    httpx2.HTTPTransport = T2; httpx2._client.HTTPTransport = T2
+except ImportError as e: LOG.append('no httpx2 ' + str(e))
 import smtplib
 MAILS = []
 class SMTP:
