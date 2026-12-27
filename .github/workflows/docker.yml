@@ -44,46 +44,18 @@ jobs:
             echo "::error::DOCKERHUB_USERNAME must be the Docker Hub username, not an email address."
             exit 1
           fi
-          # Ask Docker Hub for permission to upload; the answer says what this login may do.
-          code=$(printf 'user = "%s:%s"' "$user" "$token" | curl -sS --retry 3 -K - -o "$RUNNER_TEMP/hub.json" -w '%{http_code}' \
-            "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$user/coeus:pull,push")
-          if [ "$code" != 200 ]; then
-            rm -f "$RUNNER_TEMP/hub.json"
-            known=$(curl -sS -o /dev/null -w '%{http_code}' "https://hub.docker.com/v2/users/$user/" || true)
-            if [ "$known" = 404 ]; then
-              echo "::error::Docker Hub has no user with the name in DOCKERHUB_USERNAME. Correct that secret."
-            fi
-            owner=$(printf %s "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
-            if [ "$user" = "$owner" ]; then
-              echo "::notice::DOCKERHUB_USERNAME is the same as the owner of this repository."
-            else
-              echo "::notice::DOCKERHUB_USERNAME is not the same as the owner of this repository. That is fine if your Docker Hub name differs."
-            fi
+          if printf %s "$token" | docker login -u "$user" --password-stdin >/dev/null 2>"$RUNNER_TEMP/login.txt"; then
+            docker logout >/dev/null
+            echo "Docker Hub accepted the login."
+          else
+            grep -v WARNING "$RUNNER_TEMP/login.txt" || true
             case "$token" in
-              dckr_pat_* | dckr_oat_*) echo "::notice::DOCKERHUB_TOKEN starts like an access token and is ${#token} characters long; personal ones have 36." ;;
-              *) echo "::error::DOCKERHUB_TOKEN is not a Docker Hub access token: those start with dckr_pat_. Make one in Docker Hub and paste all of it." ;;
+              dckr_pat_* | dckr_oat_*) ;;
+              *) echo "::notice::DOCKERHUB_TOKEN doesn't start with dckr_pat_, as Docker Hub's personal access tokens do." ;;
             esac
-            # A second opinion from Docker itself. Its answer holds no secret.
-            printf %s "$token" | docker login -u "$user" --password-stdin 2>&1 | grep -v WARNING || true
-            docker logout >/dev/null 2>&1 || true
-            echo "::error::Docker Hub refused the login (HTTP $code). The token is wrong for this username, cut short, deleted or expired."
+            echo "::error::Docker Hub refused the login. The token is wrong for this username, cut short, deleted or expired."
             exit 1
           fi
-          may=$(python3 - "$RUNNER_TEMP/hub.json" <<'PY'
-          import base64, json, sys
-          part = json.load(open(sys.argv[1]))["token"].split(".")[1]
-          access = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))).get("access") or []
-          print(" ".join(action for entry in access for action in entry.get("actions", [])))
-          PY
-          )
-          rm -f "$RUNNER_TEMP/hub.json"
-          echo "Docker Hub accepted the login."
-          case " $may " in
-            *" push "*) echo "The token may upload." ;;
-            *)
-              echo "::error::Docker Hub accepted the login, but this token can't upload. Make a new token with Read & Write."
-              exit 1 ;;
-          esac
           if [ "$ON_MAIN" = true ]; then
             echo "upload=yes" >> "$GITHUB_OUTPUT"
           else
@@ -139,8 +111,11 @@ jobs:
           trap 'docker logout >/dev/null' EXIT
           printf %s "$HUB_TOKEN" | tr -d '[:space:]' | docker login -u "$user" --password-stdin
           # Same steps as above, so this takes the two checked builds from the cache.
-          docker buildx build --platform linux/amd64,linux/arm64 --build-arg REQUIRE_MODELS=1 \
-            --provenance=false --push -t "$user/coeus:latest" -t "$user/coeus:${GITHUB_SHA::7}" .
+          if ! docker buildx build --platform linux/amd64,linux/arm64 --build-arg REQUIRE_MODELS=1 \
+            --provenance=false --push -t "$user/coeus:latest" -t "$user/coeus:${GITHUB_SHA::7}" .; then
+            echo "::error::The upload failed. If the message above says denied or insufficient scopes, the token needs Read & Write."
+            exit 1
+          fi
           docker logout >/dev/null
           if docker buildx imagetools inspect "$user/coeus:${GITHUB_SHA::7}" >/dev/null 2>&1; then
             echo "::notice::Uploaded as coeus:latest and coeus:${GITHUB_SHA::7}."
