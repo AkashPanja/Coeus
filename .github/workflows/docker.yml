@@ -53,11 +53,20 @@ jobs:
             if [ "$known" = 404 ]; then
               echo "::error::Docker Hub has no user with the name in DOCKERHUB_USERNAME. Correct that secret."
             fi
+            owner=$(printf %s "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+            if [ "$user" = "$owner" ]; then
+              echo "::notice::DOCKERHUB_USERNAME is the same as the owner of this repository."
+            else
+              echo "::notice::DOCKERHUB_USERNAME is not the same as the owner of this repository. That is fine if your Docker Hub name differs."
+            fi
             case "$token" in
-              dckr_pat_* | dckr_oat_*) echo "::error::DOCKERHUB_TOKEN has the form of an access token, but it is not one that works for this username. It may be cut short, deleted or expired: make a new one and paste all of it." ;;
+              dckr_pat_* | dckr_oat_*) echo "::notice::DOCKERHUB_TOKEN starts like an access token and is ${#token} characters long; personal ones have 36." ;;
               *) echo "::error::DOCKERHUB_TOKEN is not a Docker Hub access token: those start with dckr_pat_. Make one in Docker Hub and paste all of it." ;;
             esac
-            echo "::error::Docker Hub refused the login (HTTP $code)."
+            # A second opinion from Docker itself. Its answer holds no secret.
+            printf %s "$token" | docker login -u "$user" --password-stdin 2>&1 | grep -v WARNING || true
+            docker logout >/dev/null 2>&1 || true
+            echo "::error::Docker Hub refused the login (HTTP $code). The token is wrong for this username, cut short, deleted or expired."
             exit 1
           fi
           may=$(python3 - "$RUNNER_TEMP/hub.json" <<'PY'
