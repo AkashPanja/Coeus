@@ -1,6 +1,6 @@
 import sys, os, json, time, asyncio, threading, types, io
 sys.path[:0] = ["/app", "/lib2"]
-os.environ.update(TZ="UTC", COEUS_TIMEZONE="UTC", COEUS_DATA_DIR="/data", COEUS_RECORDINGS_DIR="/rec",
+os.environ.update(TZ="UTC", COEUS_TIMEZONE="UTC", COEUS_DATA_DIR="/home/claude/run/new/data", COEUS_RECORDINGS_DIR="/rec",
                   COEUS_DISABLE_WORKERS="1")
 LOG = []
 # --- stand-ins for what a browser tab doesn't have: threads, ffmpeg, networks ---
@@ -130,7 +130,9 @@ def real(path):  # the listed clips are stubs; hand out the sample for that came
     for c, name in enumerate(["Front Door", "Street", "Back Garden", "Garage"]):
         if f"/{name}/" in path: return f"/media0/clip{c}.mp4"
     return path
-footage()
+for f, n, m in json.load(open("/clips.json")):
+    p = f"/rec/surveillance/{f}/{n}"; os.makedirs(os.path.dirname(p), exist_ok=True)
+    open(p, "wb").write(b"x" * 9); os.utime(p, (m, m))
 import coeus.recordings.clips as C
 _fo = C.file_of
 def file_of(root, clip):
