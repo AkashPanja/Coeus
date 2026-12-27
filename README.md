@@ -58,6 +58,7 @@ and change the time zone and the two paths on the left of the colons:
 services:
   coeus:
     image: akashpanja/coeus:latest
+    pull_policy: always
     container_name: coeus
     restart: unless-stopped
     ports:
@@ -91,8 +92,12 @@ The image runs on Intel and AMD (amd64) and on ARM (arm64).
 
 Back up the data folder first. The database is upgraded on start and nothing in it is lost.
 
-- **Synology:** in Container Manager open Image, select `akashpanja/coeus`, then Action, Update.
+- **Synology:** in Container Manager open Project, select `coeus`, then Action, Stop, and Action, Build.
+  Updating under Image alone can leave the old version running. [All steps](docs/TUTORIAL.md#11-update-coeus)
 - **Anywhere else:** `docker compose pull`, then `docker compose up -d`.
+
+Backup, System in Coeus shows the version that is running. It is the same as its tag on
+[Docker Hub](https://hub.docker.com/r/akashpanja/coeus/tags).
 
 ## Build it from source
 

@@ -337,3 +337,16 @@ def test_the_queue_shows_what_is_public(client):
         db.add(ArchiveJob(camera_folder="Street", day="2025-05-16", status="pending"))
     page = client.get("/jobs").text
     assert page.count("Will be public") == 1 and page.count('badge public">Public') == 1
+
+
+def test_shows_which_version_runs(client, monkeypatch):
+    from coeus.version import text
+    login(client)
+    monkeypatch.delenv("COEUS_VERSION", raising=False)
+    monkeypatch.delenv("COEUS_BUILT", raising=False)
+    assert "built from source" in client.get("/system").text and text() == "built from source"
+    monkeypatch.setenv("COEUS_VERSION", "abc1234")
+    monkeypatch.setenv("COEUS_BUILT", "2026-12-27T14:00:00+00:00")
+    page = client.get("/system").text
+    assert "abc1234" in page and "27 Dec 2026, " in page
+    assert text() == "abc1234, built 2026-12-27 14:00 UTC"

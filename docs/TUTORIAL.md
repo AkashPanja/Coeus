@@ -39,6 +39,7 @@ You need DSM 7.2 or newer with **Container Manager** from the Package Center.
    services:
      coeus:
        image: akashpanja/coeus:latest
+       pull_policy: always
        container_name: coeus
        restart: unless-stopped
        ports:
@@ -273,10 +274,25 @@ put it behind a reverse proxy with HTTPS. Don't open the port to the internet.
 ## 11. Update Coeus
 
 1. Copy the data folder, `docker/coeus`, somewhere safe.
-2. In Container Manager open **Image** and select `akashpanja/coeus`.
-3. Press **Action**, **Update**, and confirm.
+2. In Container Manager open **Project** and select `coeus`.
+3. Press **Action**, **Stop**. When it has stopped, press **Action**, **Build**. That downloads the
+   newest version and starts it.
+4. In Coeus open **Backup**, **System**. The version there is the same as the newest tag on
+   [Docker Hub](https://hub.docker.com/r/akashpanja/coeus/tags), next to `latest`.
 
 The database is upgraded on start. Your logins, cameras, people and settings stay.
+
+**Still the old version, or no version under System?** Your compose text may miss the line
+`pull_policy: always`, so the NAS keeps the image it has. Updating under **Image** alone can leave the
+old one running too. Name the version instead, which the NAS then has to download:
+
+1. Under **Project**, `coeus`, **Details**, open **YAML Configurations**.
+2. In the `image:` line replace `latest` with the newest tag from Docker Hub, seven letters and
+   digits, so that it reads `akashpanja/coeus:` followed by the tag.
+3. Save, and let it build the project again.
+
+For later updates, put `latest` back and add the line `pull_policy: always` under it, as in
+[step 1](#1-install-it-on-a-synology).
 
 To change a path or the time zone later, open **Project**, select `coeus`, then **Details**, **YAML
 Configurations**.
@@ -294,6 +310,7 @@ Configurations**.
 | A password or key with a `$` in it doesn't work | Write `$$` for each `$` in the compose text. |
 | YouTube asks for a new sign-in every week | Publish the app: Google Auth Platform, Audience, Publish app. Then sign in again in Coeus. |
 | Uploads wait until the next day | The daily limit is used up. Coeus goes on by itself. |
+| An error is still there after an update | The old version may still be running. Check it under Backup, System, and see [Update Coeus](#11-update-coeus). |
 | An upload failed | Backup, Queue has the reason and lets you try again. |
 | A webhook has no link to the picture, or an email no link to Coeus | Set `COEUS_PUBLIC_URL` to the address you open Coeus at. |
 

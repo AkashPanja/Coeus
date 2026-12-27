@@ -8,4 +8,5 @@
   {% if disk %}<div class="stat-card"><span class="eyebrow">Free space</span><span class="stat">{{ disk.free|filesize }}</span><span class="muted">of {{ disk.total|filesize }}</span></div>{% endif %}
   <div class="stat-card"><span class="eyebrow">Watched live</span>{% if live %}{% set st = statuses[live.id] %}<span class="stat" style="font-size:20px">{{ live.name }}</span><span class="muted">{% if st and st.state == 'online' %}{{ '%.1f'|format(st.fps) }} pictures a second{% else %}{{ st.error if st and st.error else 'Connecting' }}{% endif %}</span>{% else %}<span class="muted">No camera. <a href="/cameras">Choose one</a></span>{% endif %}</div>
 </div>
+<p class="muted">Version <strong>{{ version[0] or 'built from source' }}</strong>{% if version[1] %}, built {{ version[1]|localtime('%d %b %Y, %H:%M') }}{% endif %}. <a href="https://hub.docker.com/r/akashpanja/coeus/tags" target="_blank" rel="noopener">Newer versions</a></p>
 {% endblock %}

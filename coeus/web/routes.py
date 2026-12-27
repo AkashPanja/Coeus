@@ -28,6 +28,7 @@ from coeus.recorder import folder_name
 from coeus.security import (admin_user, authenticate, current_user, hash_password, throttle,
                             new_session_key, start_session, verify_password)
 from coeus.services import rule_view
+from coeus.version import version
 from coeus.vision import faces as fr
 from coeus.web import routes_setup
 from coeus.web.common import flash, redirect, render
@@ -128,7 +129,7 @@ def dashboard(request: Request, user: User = Depends(admin_user), db: Session = 
     except OSError:
         pass
     live = next((c for c in cams if c.monitor_enabled), None)
-    return render(request, "dashboard.html", cams=cams, statuses=statuses, events=events,
+    return render(request, "dashboard.html", version=version(), cams=cams, statuses=statuses, events=events,
                   live=live,
                   job_counts=job_counts, accounts=accounts, quotas=quotas, disk=disk,
                   people=db.scalar(select(func.count()).select_from(Person)))

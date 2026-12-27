@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
+from coeus import version
 from coeus.automations import carry_over_gate
 from coeus.config import Settings, get_settings
 from coeus.db import init_engine, session_scope
@@ -31,6 +32,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    log.info("Coeus version %s", version.text())
     settings.ensure_dirs()
     init_engine(settings.db_url)
     secret_key = settings.secret_key

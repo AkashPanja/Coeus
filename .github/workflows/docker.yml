@@ -80,14 +80,21 @@ jobs:
           platforms: arm64
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
+      - name: Name this version
+        run: |
+          echo "COEUS_VERSION=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          echo "COEUS_BUILT=$(date -u +%Y-%m-%dT%H:%M:00+00:00)" >> "$GITHUB_ENV"
+
       - name: Build for Intel and AMD (amd64)
         run: >
           docker buildx build --platform linux/amd64 --build-arg REQUIRE_MODELS=1
+          --build-arg COEUS_VERSION --build-arg COEUS_BUILT
           --provenance=false --load -t coeus:amd64 .
 
       - name: Build for ARM (arm64)
         run: >
           docker buildx build --platform linux/arm64 --build-arg REQUIRE_MODELS=1
+          --build-arg COEUS_VERSION --build-arg COEUS_BUILT
           --provenance=false --load -t coeus:arm64 .
 
       - name: Check what is inside both images
@@ -111,6 +118,10 @@ jobs:
             docker logs coeus
             exit 1
           fi
+          if ! docker logs coeus 2>&1 | grep "Coeus version ${COEUS_VERSION}, built 20"; then
+            echo "::error::The image doesn't say which version it is."
+            exit 1
+          fi
           docker rm -f coeus
 
       - name: Upload to Docker Hub
@@ -125,6 +136,7 @@ jobs:
           printf %s "$HUB_TOKEN" | tr -d '[:space:]' | docker login -u "$user" --password-stdin
           # Same steps as above, so this takes the two checked builds from the cache.
           if ! docker buildx build --platform linux/amd64,linux/arm64 --build-arg REQUIRE_MODELS=1 \
+            --build-arg COEUS_VERSION --build-arg COEUS_BUILT \
             --provenance=false --push -t "$user/coeus:latest" -t "$user/coeus:${GITHUB_SHA::7}" .; then
             echo "::error::The upload failed. If the message above says denied or insufficient scopes, the token needs Read & Write."
             exit 1

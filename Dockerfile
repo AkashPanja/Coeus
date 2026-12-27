@@ -29,6 +29,12 @@ RUN mkdir -p /app/models \
  && printf '#!/bin/sh\nmkdir -p /data/models\ncp -n /app/models/*.onnx /data/models/ 2>/dev/null || true\nexec "$@"\n' > /entrypoint.sh \
  && chmod +x /entrypoint.sh
 
+# Which version this is, shown under Backup > System and in the log. Last, so that a new value
+# doesn't build everything again.
+ARG COEUS_VERSION=
+ARG COEUS_BUILT=
+ENV COEUS_VERSION=${COEUS_VERSION} COEUS_BUILT=${COEUS_BUILT}
+
 EXPOSE 8765
 HEALTHCHECK --interval=60s --timeout=5s --start-period=30s CMD curl -fsS http://127.0.0.1:8765/healthz || exit 1
 ENTRYPOINT ["/entrypoint.sh"]
