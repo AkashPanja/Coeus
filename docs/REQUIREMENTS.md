@@ -44,7 +44,7 @@ on a camera's picture; the database calls it a zone.
 ## 4. Backup to YouTube
 
 - Every night at a set time the day before is queued for each camera with backup on. Files are
-  joined without re-encoding. YouTube takes at most 12 hours per video, so a day is split at file
+  joined without re-encoding the picture; sound that MP4 can't hold (G.711 and the like) becomes AAC. YouTube takes at most 12 hours per video, so a day is split at file
   borders into parts of at most 11.9 hours. Gaps are listed in the description, with chapters.
 - A file still being written is left alone. A day is complete only when its last file is.
 - **Uploads are always private.** There is no public or unlisted choice.

@@ -136,11 +136,19 @@ def plan_due(settings: Settings, now: datetime | None = None) -> int:
 
 
 def recover_interrupted() -> None:
-    """After a restart: merges start over, uploads resume."""
+    """After a restart: merges start over, uploads resume.
+
+    Joins that an earlier version gave up on because of the camera's sound (it copied G.711
+    into MP4, which can't hold it) get fresh tries.
+    """
     with session_scope() as db:
         for job in db.scalars(select(ArchiveJob).where(
                 ArchiveJob.status.in_(("merging", "uploading")))):
             job.status = "pending" if job.status == "merging" else "merged"
+        for job in db.scalars(select(ArchiveJob).where(
+                ArchiveJob.status.in_(("pending", "failed")),
+                ArchiveJob.error.contains("Could not find tag for codec"))):
+            job.status, job.error, job.failures, job.next_try_at = "pending", "", 0, None
 
 
 # --- Quota (per Google Cloud project = per OAuth client id) ----------------------------
@@ -217,14 +225,16 @@ def merge_job(settings: Settings, job_id: int) -> None:
         good, bad = mg.validate_segments(segs, settings.ffprobe)
         if not good:
             raise RuntimeError("no playable segments")
-        mg.merge(good, out, settings.ffmpeg)
+        notes = []
+        mg.merge(good, out, settings.ffmpeg, settings.ffprobe, notes)
         # From here on the job describes what the video really holds, so chapters and the
         # timeline stay right when an unreadable file was left out.
         with session_scope() as db:
             gap_s = float(ss.get(db, "archive.gap_minutes")) * 60
-        note = (f"skipped {len(bad)} unreadable segment(s): "
-                f"{', '.join(Path(b).name for b in bad)}") if bad else ""
-        _set(job_id, status="merged", output_path=str(out), error=note,
+        if bad:
+            notes.append(f"skipped {len(bad)} unreadable segment(s): "
+                         f"{', '.join(Path(b).name for b in bad)}")
+        _set(job_id, status="merged", output_path=str(out), error="; ".join(notes),
              segments=[{"path": s.path, "start": s.start, "duration": s.duration} for s in good],
              gaps=[list(g) for g in mg.find_gaps(good, gap_s)],
              failures=0, next_try_at=None,
@@ -237,7 +247,7 @@ def merge_job(settings: Settings, job_id: int) -> None:
             notify.problem(settings, f"merge:{job_id}", f"{what} can't be prepared for backup",
                            f"Coeus tried {tries} times to join the files and stopped.\n"
                            f"Reason: {err}\n\nThe recordings themselves are untouched. Press "
-                           "Retry on the Backup page once the reason is dealt with.")
+                           "Try again on Backup > Queue once the reason is dealt with.")
 
 
 def job_name(job: ArchiveJob) -> str:

@@ -11,6 +11,7 @@ from coeus.db import session_scope
 from coeus.live import LiveManager
 from coeus.models import Camera, Event, User
 from coeus.recorder import RecordConfig, Recorder, delete_old
+from coeus.recordings.merge import probe_sound
 from tests.conftest import HAS_FFMPEG, make_segment
 from tests.test_users import add_user, sign_in
 from tests.test_web import client, csrf, login  # noqa: F401  (client is a fixture)
@@ -81,11 +82,18 @@ def test_live_names_are_checked(client):  # noqa: F811
         assert client.get(f"/media/live/2/{name}").status_code == 404
 
 
+def camera_file(path, seconds):
+    """Drawn footage with the G.711 sound most cameras send."""
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                    f"testsrc=s=160x120:r=10:d={seconds}", "-f", "lavfi", "-i",
+                    f"sine=sample_rate=8000:duration={seconds}", "-c:v", "libx264", "-g", "10",
+                    "-c:a", "pcm_alaw", "-f", "mov", str(path)], check=True)
+    return path
+
+
 @needs_ffmpeg
 def test_live_view_starts_and_stops_with_the_viewer(tmp_path):
-    src = tmp_path / "cam.mp4"
-    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=160x120:r=10:d=6",
-                    "-c:v", "libx264", "-g", "10", str(src)], check=True)
+    src = camera_file(tmp_path / "cam.mp4", 6)
     camera = tmp_path / "ffmpeg-camera"  # plays the file for ever, at its own speed
     camera.write_text('#!/bin/sh\nexec ffmpeg -re -stream_loop -1 "$@"\n')
     camera.chmod(0o755)
@@ -94,6 +102,7 @@ def test_live_view_starts_and_stops_with_the_viewer(tmp_path):
     assert playlist and "#EXTM3U" in playlist.read_text()
     piece = [x for x in playlist.read_text().splitlines() if x.endswith(".ts")][0]
     assert live.file(1, str(src), piece).stat().st_size > 0
+    assert probe_sound(live.file(1, str(src), piece)).codec == "aac"
     assert live.file(2, str(src), piece) is None  # a piece never starts a stream
     live.stop_all()
     assert not (tmp_path / "live" / "1").exists()
@@ -104,9 +113,7 @@ def test_recorder_writes_files_the_timeline_reads(settings, tmp_path):
     from zoneinfo import ZoneInfo
 
     from coeus.recordings.synology import days_on_disk
-    src = tmp_path / "cam.mp4"
-    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=160x120:r=10:d=4",
-                    "-c:v", "libx264", str(src)], check=True)
+    src = camera_file(tmp_path / "cam.mp4", 4)
     rec = Recorder(RecordConfig(1, "Porch", str(src)), settings)
     rec.start()
     deadline = time.time() + 15
@@ -114,7 +121,7 @@ def test_recorder_writes_files_the_timeline_reads(settings, tmp_path):
         time.sleep(.2)
     rec.stop()
     files = list(settings.own_recordings_dir.rglob("*.mp4"))
-    assert files
+    assert files and any((s := probe_sound(f)) and s.codec == "aac" for f in files)
     today = datetime.now(ZoneInfo(settings.timezone)).date()
     assert today in set(days_on_disk(settings.own_recordings_dir, "Porch"))
 

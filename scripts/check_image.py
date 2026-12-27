@@ -1,10 +1,12 @@
-"""Run inside a built image: are ffmpeg and the face and person models there, and do they load?
+"""Run inside a built image: are ffmpeg and the face and person models there, do they load, and
+does this ffmpeg join recordings with the G.711 sound that most cameras send?
 
     docker run --rm -i coeus:latest python - < scripts/check_image.py
 """
 import hashlib
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import cv2
@@ -29,4 +31,25 @@ for name, expected in MODELS.items():
         print("ok", name)
 for tool in ("ffmpeg", "ffprobe"):
     print("ok", subprocess.run([tool, "-version"], check=True, capture_output=True, text=True).stdout.splitlines()[0])
+
+sys.path.insert(0, "/app")
+from coeus.recordings import merge  # noqa: E402
+
+with tempfile.TemporaryDirectory() as tmp:
+    for video in ("libx264", "libx265"):
+        clips = []
+        for i, sound in enumerate(("pcm_alaw", None, "pcm_mulaw")):
+            clip = Path(tmp) / f"{video}{i}.mp4"
+            cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=160x120:r=10:d=2"]
+            if sound:
+                cmd += ["-f", "lavfi", "-i", "sine=sample_rate=8000:duration=2", "-c:a", sound]
+            subprocess.run([*cmd, "-c:v", video, "-pix_fmt", "yuv420p", "-f", "mov", str(clip)],
+                           check=True, stderr=subprocess.DEVNULL)
+            clips.append(merge.PlannedSegment(str(clip), f"2025-05-16T01:00:0{2 * i}", 2))
+        notes = []
+        out = merge.merge(clips, Path(tmp) / "out" / f"{video}.mp4", notes=notes)
+        sound, seconds = merge.probe_sound(out), merge.probe_duration(out)
+        good = sound and sound.codec == "aac" and abs(seconds - 6) < 0.3 and not notes
+        print("ok" if good else "FAILED", "join with camera sound,", video, sound, seconds, notes)
+        failed = failed or not good
 sys.exit(failed)

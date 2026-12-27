@@ -86,6 +86,21 @@ def test_recover_interrupted(planned, db):
         "pending", "merged"]
 
 
+def test_joins_that_failed_on_camera_sound_start_again_after_the_update(planned, db):
+    old = ("try 3 failed: joining the files failed: ffmpeg failed (234): [mp4 @ 0x5] Could not find "
+           "tag for codec pcm_alaw in stream #1, codec not currently supported in container")
+    later = datetime(2099, 1, 1)
+    planned[0].status, planned[0].error, planned[0].failures = "failed", old, 3
+    planned[1].status, planned[1].error, planned[1].failures = "failed", "disk is full", 3
+    planned[0].next_try_at = later
+    db.commit()
+    archive.recover_interrupted()
+    db.expire_all()
+    first, second = db.scalars(select(ArchiveJob).order_by(ArchiveJob.part))
+    assert (first.status, first.error, first.failures, first.next_try_at) == ("pending", "", 0, None)
+    assert (second.status, second.error) == ("failed", "disk is full")
+
+
 def test_exhausted_account_does_not_block_others(planned, db, settings, recordings,
                                                  monkeypatch):
     # Second camera on another Google project, plus a third account sharing project A.

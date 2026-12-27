@@ -37,7 +37,7 @@ recorder and the live camera.
 | `coeus/main.py` | App factory, startup, error pages |
 | `coeus/models.py`, `coeus/db.py` | Tables; `db.py` adds missing columns to older databases |
 | `coeus/settings_store.py` | Settings kept in the database, with defaults |
-| `coeus/recordings/` | Surveillance Station folders (`synology.py`), folder picker (`library.py`), clips for the timeline (`clips.py`), lossless join (`merge.py`) |
+| `coeus/recordings/` | Surveillance Station folders (`synology.py`), folder picker (`library.py`), clips for the timeline (`clips.py`), join that copies the video and converts sound MP4 can't hold (`merge.py`) |
 | `coeus/recorder.py`, `coeus/live.py` | Record cameras without Surveillance Station; HLS live view |
 | `coeus/jobs/`, `coeus/youtube/uploader.py` | Backup queue, quota per Google project, retries; sign-in and upload |
 | `coeus/notify.py` | Failure emails |
