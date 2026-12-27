@@ -1,6 +1,6 @@
 # Builds the Docker image, starts it to see that it works, then uploads it to Docker Hub.
 # The upload needs two repository secrets, DOCKERHUB_USERNAME and DOCKERHUB_TOKEN. Without them
-# everything else still runs and the upload is skipped.
+# everything else still runs and the upload is skipped. A login that doesn't work stops the run early.
 name: Docker image
 
 on:
@@ -23,6 +23,56 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check the Docker Hub login
+        id: login
+        env:
+          HUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          HUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          ON_MAIN: ${{ github.ref_name == github.event.repository.default_branch }}
+        run: |
+          user=$(printf %s "$HUB_USER" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+          token=$(printf %s "$HUB_TOKEN" | tr -d '[:space:]')
+          [ -n "$user" ] && echo "DOCKERHUB_USERNAME: found" || echo "::notice::DOCKERHUB_USERNAME: missing"
+          [ -n "$token" ] && echo "DOCKERHUB_TOKEN: found" || echo "::notice::DOCKERHUB_TOKEN: missing"
+          if [ -z "$user" ] || [ -z "$token" ]; then
+            echo "::notice::The image is built and checked but not uploaded. Add the missing secret under Settings, Secrets and variables, Actions, Repository secrets."
+            exit 0
+          fi
+          echo "::add-mask::$user"
+          echo "::add-mask::$token"
+          if ! printf %s "$user" | grep -Eqx '[a-z0-9_-]+'; then
+            echo "::error::DOCKERHUB_USERNAME must be the Docker Hub username, not an email address."
+            exit 1
+          fi
+          # Ask Docker Hub for permission to upload; the answer says what this login may do.
+          code=$(printf 'user = "%s:%s"' "$user" "$token" | curl -sS --retry 3 -K - -o "$RUNNER_TEMP/hub.json" -w '%{http_code}' \
+            "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$user/coeus:pull,push")
+          if [ "$code" != 200 ]; then
+            rm -f "$RUNNER_TEMP/hub.json"
+            echo "::error::Docker Hub refused the login (HTTP $code). The username and the token don't belong together, or the token was deleted or has expired."
+            exit 1
+          fi
+          may=$(python3 - "$RUNNER_TEMP/hub.json" <<'PY'
+          import base64, json, sys
+          part = json.load(open(sys.argv[1]))["token"].split(".")[1]
+          access = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))).get("access") or []
+          print(" ".join(action for entry in access for action in entry.get("actions", [])))
+          PY
+          )
+          rm -f "$RUNNER_TEMP/hub.json"
+          echo "Docker Hub accepted the login."
+          case " $may " in
+            *" push "*) echo "The token may upload." ;;
+            *)
+              echo "::error::Docker Hub accepted the login, but this token can't upload. Make a new token with Read & Write."
+              exit 1 ;;
+          esac
+          if [ "$ON_MAIN" = true ]; then
+            echo "upload=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Not uploaded: only the main branch is uploaded."
+          fi
+
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: arm64
@@ -61,20 +111,6 @@ jobs:
           fi
           docker rm -f coeus
 
-      - name: Look for the Docker Hub login
-        id: login
-        env:
-          HAS_LOGIN: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
-          ON_MAIN: ${{ github.ref_name == github.event.repository.default_branch }}
-        run: |
-          if [ "$HAS_LOGIN" != true ]; then
-            echo "::notice::Not uploaded: add the secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN, then run this again."
-          elif [ "$ON_MAIN" != true ]; then
-            echo "::notice::Not uploaded: only the main branch is uploaded."
-          else
-            echo "upload=yes" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Upload to Docker Hub
         if: steps.login.outputs.upload == 'yes'
         env:
@@ -83,10 +119,6 @@ jobs:
         run: |
           user=$(printf %s "$HUB_USER" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
           echo "::add-mask::$user"
-          if ! printf %s "$user" | grep -Eqx '[a-z0-9_-]+'; then
-            echo "::error::DOCKERHUB_USERNAME must be the Docker Hub username, not an email address."
-            exit 1
-          fi
           trap 'docker logout >/dev/null' EXIT
           printf %s "$HUB_TOKEN" | tr -d '[:space:]' | docker login -u "$user" --password-stdin
           # Same steps as above, so this takes the two checked builds from the cache.
