@@ -49,7 +49,15 @@ jobs:
             "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$user/coeus:pull,push")
           if [ "$code" != 200 ]; then
             rm -f "$RUNNER_TEMP/hub.json"
-            echo "::error::Docker Hub refused the login (HTTP $code). The username and the token don't belong together, or the token was deleted or has expired."
+            known=$(curl -sS -o /dev/null -w '%{http_code}' "https://hub.docker.com/v2/users/$user/" || true)
+            if [ "$known" = 404 ]; then
+              echo "::error::Docker Hub has no user with the name in DOCKERHUB_USERNAME. Correct that secret."
+            fi
+            case "$token" in
+              dckr_pat_* | dckr_oat_*) echo "::error::DOCKERHUB_TOKEN has the form of an access token, but it is not one that works for this username. It may be cut short, deleted or expired: make a new one and paste all of it." ;;
+              *) echo "::error::DOCKERHUB_TOKEN is not a Docker Hub access token: those start with dckr_pat_. Make one in Docker Hub and paste all of it." ;;
+            esac
+            echo "::error::Docker Hub refused the login (HTTP $code)."
             exit 1
           fi
           may=$(python3 - "$RUNNER_TEMP/hub.json" <<'PY'
