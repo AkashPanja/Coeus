@@ -10,12 +10,14 @@ In this repository:
 | Archivo typeface | SIL Open Font License 1.1 | [Archivo](coeus/web/static/fonts/archivo.LICENSE) |
 | Graphify skill for coding agents, not part of the app | Apache 2.0 | [licence](.claude/skills/graphify/LICENSE), [notice](.claude/skills/graphify/NOTICE), [older MIT text](.claude/skills/graphify/LICENSE-MIT) |
 
-Downloaded from the [OpenCV Zoo](https://github.com/opencv/opencv_zoo) when you build or first use Coeus:
+Downloaded from the [OpenCV Zoo](https://github.com/opencv/opencv_zoo) when Coeus is built or first used, and included in a
+ready-made Docker image:
 
 | Model | Licence |
 | --- | --- |
-| YuNet, finds faces | MIT, Copyright (c) 2020 Shiqi Yu |
-| SFace, compares faces | Apache 2.0 |
-| NanoDet, finds people | Apache 2.0 |
+| YuNet, finds faces | MIT, Copyright (c) 2020 Shiqi Yu, same text as [Coeus's licence](LICENSE) |
+| SFace, compares faces | [Apache 2.0](coeus/web/static/vendor/APACHE-2.0.txt) |
+| NanoDet, finds people | [Apache 2.0](coeus/web/static/vendor/APACHE-2.0.txt) |
 
 The Python packages in `requirements.txt` and ffmpeg are installed separately, each under its own licence.
+A ready-made image also holds Debian packages; their licences are in `/usr/share/doc` inside it.

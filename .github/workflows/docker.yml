@@ -1,0 +1,100 @@
+# Builds the Docker image, starts it to see that it works, then uploads it to Docker Hub.
+# The upload needs two repository secrets, DOCKERHUB_USERNAME and DOCKERHUB_TOKEN. Without them
+# everything else still runs and the upload is skipped.
+name: Docker image
+
+on:
+  push:
+    branches: [ccr-26d76cd2-tnyw4t]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-image
+  cancel-in-progress: false
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build for Intel and AMD (amd64)
+        run: >
+          docker buildx build --platform linux/amd64 --build-arg REQUIRE_MODELS=1
+          --provenance=false --load -t coeus:amd64 .
+
+      - name: Build for ARM (arm64)
+        run: >
+          docker buildx build --platform linux/arm64 --build-arg REQUIRE_MODELS=1
+          --provenance=false --load -t coeus:arm64 .
+
+      - name: Check what is inside both images
+        run: |
+          for arch in amd64 arm64; do
+            echo "== $arch"
+            docker run --rm -i --platform "linux/$arch" "coeus:$arch" python - < scripts/check_image.py
+          done
+
+      - name: Start the image and check that it answers
+        run: |
+          mkdir -p "$RUNNER_TEMP/recordings"
+          docker run -d --name coeus -p 8765:8765 -e TZ=Europe/Berlin \
+            -v "$RUNNER_TEMP/recordings:/recordings:ro" coeus:amd64
+          for _ in $(seq 60); do
+            curl -fsS http://127.0.0.1:8765/healthz && break
+            sleep 1
+          done
+          echo
+          if ! scripts/smoke_test.sh http://127.0.0.1:8765; then
+            docker logs coeus
+            exit 1
+          fi
+          docker rm -f coeus
+
+      - name: Look for the Docker Hub login
+        id: login
+        env:
+          HAS_LOGIN: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+          ON_MAIN: ${{ github.ref_name == github.event.repository.default_branch }}
+        run: |
+          if [ "$HAS_LOGIN" != true ]; then
+            echo "::notice::Not uploaded: add the secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN, then run this again."
+          elif [ "$ON_MAIN" != true ]; then
+            echo "::notice::Not uploaded: only the main branch is uploaded."
+          else
+            echo "upload=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload to Docker Hub
+        if: steps.login.outputs.upload == 'yes'
+        env:
+          HUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          HUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          user=$(printf %s "$HUB_USER" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+          echo "::add-mask::$user"
+          if ! printf %s "$user" | grep -Eqx '[a-z0-9_-]+'; then
+            echo "::error::DOCKERHUB_USERNAME must be the Docker Hub username, not an email address."
+            exit 1
+          fi
+          trap 'docker logout >/dev/null' EXIT
+          printf %s "$HUB_TOKEN" | tr -d '[:space:]' | docker login -u "$user" --password-stdin
+          # Same steps as above, so this takes the two checked builds from the cache.
+          docker buildx build --platform linux/amd64,linux/arm64 --build-arg REQUIRE_MODELS=1 \
+            --provenance=false --push -t "$user/coeus:latest" -t "$user/coeus:${GITHUB_SHA::7}" .
+          docker logout >/dev/null
+          if docker buildx imagetools inspect "$user/coeus:${GITHUB_SHA::7}" >/dev/null 2>&1; then
+            echo "::notice::Uploaded as coeus:latest and coeus:${GITHUB_SHA::7}."
+          else
+            echo "::warning::Uploaded, but it can't be downloaded without a login. Is the Docker Hub repository private?"
+          fi

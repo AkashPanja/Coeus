@@ -138,6 +138,10 @@ The sample recordings are drawn, so you can try everything without a camera.
 [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) says what the app must do, and
 [docs/TESTING.md](docs/TESTING.md) how to check it.
 
+GitHub builds the Docker image and starts it on every push to the main branch. To have it uploaded
+to your own Docker Hub account as `<username>/coeus`, add the repository secrets
+`DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (an access token that can read and write).
+
 ## What it uses
 
 FastAPI, SQLite, OpenCV and ffmpeg. The models for faces (YuNet, SFace) and people (NanoDet) come
