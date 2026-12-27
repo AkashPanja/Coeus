@@ -141,7 +141,7 @@ Allow 10 to 15 GB per camera and day when Coeus records. It keeps 7 days unless 
 On a phone the timeline sits under the cameras. **Events** has every motion and face with its
 picture, and you can filter by camera, kind, person and day.
 
-<img src="images/phone-wall.jpg" width="300" alt="The wall on a phone"> <img src="images/events.jpg" width="300" alt="Events on a phone, with filters and pictures">
+<img src="images/phone-wall.jpg" width="300" align="top" alt="The wall on a phone"> <img src="images/events.jpg" width="300" align="top" alt="Events on a phone, with filters and pictures">
 
 ## 5. Draw regions
 
@@ -188,7 +188,7 @@ calls the webhook. If not, it does nothing. Every run is listed with its picture
 
 Anyone who knows an automation's address can start the check, so treat it like a password.
 
-<img src="images/person.jpg" width="300" alt="A person with their photos"> <img src="images/automations.jpg" width="300" alt="The list of automations and alerts">
+<img src="images/person.jpg" width="300" align="top" alt="A person with their photos"> <img src="images/automations.jpg" width="300" align="top" alt="The list of automations and alerts">
 
 ## 7. Back up to YouTube
 
