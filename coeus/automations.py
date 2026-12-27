@@ -320,6 +320,8 @@ class Automations:
                     time.sleep(plan.interval_s)
             finally:
                 close()
+            if frame is None:
+                self.rt.feeds.failed(plan.camera_id)
             if verdict is None:
                 verdict = self._nobody(frame, seen)
             shown = seen.get("frame", frame)

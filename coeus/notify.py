@@ -29,24 +29,29 @@ def is_configured(cfg: dict) -> bool:
     return bool(cfg.get("host") and cfg.get("to"))
 
 
-def send(cfg: dict, subject: str, body: str) -> None:
+def send(cfg: dict, subject: str, body: str, steps: list[str] | None = None) -> None:
     """Send one mail; raises with a readable reason when the server refuses."""
+    steps = [] if steps is None else steps  # what went well, for a report
     msg = EmailMessage()
     msg["Subject"] = subject.replace("\n", " ")[:200]
     msg["From"] = cfg.get("from") or cfg.get("user") or cfg["to"].split(",")[0].strip()
     msg["To"] = cfg["to"]
     msg.set_content(body)
     host, port, how = cfg["host"], int(cfg.get("port") or 587), cfg.get("security") or "starttls"
+    steps.append(f"Connecting to {host}, port {port}, security {how}")
     if how == "ssl":
         server = smtplib.SMTP_SSL(host, port, timeout=TIMEOUT,
                                   context=ssl.create_default_context())
     else:
         server = smtplib.SMTP(host, port, timeout=TIMEOUT)
     with server:
+        steps.append("Connected")
         if how == "starttls":
             server.starttls(context=ssl.create_default_context())
+            steps.append("Encrypted with STARTTLS")
         if cfg.get("user"):
             server.login(cfg["user"], cfg.get("password") or "")
+            steps.append("Signed in")
         server.send_message(msg)
 
 

@@ -11,21 +11,26 @@
 <div class="step"><h2>Recordings</h2><div class="pick">
   <label><input type="radio" name="source" value="folder" {{ 'checked' if cam.source != 'coeus' }}><span>Use a Surveillance Station folder<small>Coeus only reads it.</small></span></label>
   <div id="folderbox"><select name="recording_folder" aria-label="Folder"><option value="">No recordings</option>{% for f in folders %}<option {{ 'selected' if f == cam.recording_folder }}>{{ f }}</option>{% endfor %}</select>{% if not folders %}<p class="hint">No camera folders found. <a href="/library">Choose where the recordings are</a>.</p>{% endif %}</div>
-  <label><input type="radio" name="source" value="coeus" {{ 'checked' if cam.source == 'coeus' and not cam.upload_only }}><span>Let Coeus record it<small>All day, from the stream address below. For homes without Surveillance Station. {% if keep_rule == 'never' %}It never deletes them.{% else %}Kept for {{ keep_days }} days{{ ', and longer if YouTube does not have them yet' if keep_rule == 'uploaded' }}.{% endif %}</small></span></label>
+  <label><input type="radio" name="source" value="coeus" {{ 'checked' if cam.source == 'coeus' and not cam.upload_only }}><span>Let Coeus record it<small>All day, from the stream below. For homes without Surveillance Station. {% if keep_rule == 'never' %}It never deletes them.{% else %}Kept for {{ keep_days }} days{{ ', and longer if YouTube does not have them yet' if keep_rule == 'uploaded' }}.{% endif %}</small></span></label>
   <label><input type="radio" name="source" value="upload" {{ 'checked' if cam.source == 'coeus' and cam.upload_only }}><span>Record, upload and keep no copy here<small>For homes without storage. A video goes to YouTube every {{ upload_hours }} hours, and its files here are deleted once YouTube has finished with it. Until then they need room: up to {{ '%g'|format(max_gb|float) }} GB. The wall can only play what is still here.</small></span></label></div></div>
 
 <div class="step"><h2>Stream</h2><div>
-  <label for="rtsp_url">Stream address <span class="hint">needed for live view, recording and automations</span></label><input type="text" name="rtsp_url" id="rtsp_url" value="{{ cam.rtsp_url or '' }}" placeholder="rtsp://user:password@192.168.1.20:554/stream1" autocapitalize="none" autocomplete="off">
-  <label for="sub_rtsp_url">Smaller stream <span class="hint">optional; easier on the NAS for watching and live view</span></label><input type="text" name="sub_rtsp_url" id="sub_rtsp_url" value="{{ cam.sub_rtsp_url or '' }}" autocapitalize="none" autocomplete="off">
-  <div class="form-foot" style="margin-top:14px"><button type="button" class="secondary small" onclick="testStream()">Test the stream</button><span id="stream_out" class="muted" role="status"></span></div>
-  <img id="stream_preview" alt="Picture from the camera" hidden style="border-radius:10px;max-width:min(420px,100%);margin-top:12px">
-  <details><summary>Ask the camera for its stream addresses (ONVIF)</summary>
-  <p class="hint">Most cameras need ONVIF switched on in their own app first, with a camera account.</p>
-  <div class="row"><div><label for="onvif_host">Camera's IP address</label><input type="text" name="onvif_host" id="onvif_host" value="{{ cam.onvif_host or '' }}"></div>
-  <div><label for="onvif_port">Port <span class="hint">Tapo uses 2020</span></label><input type="number" name="onvif_port" id="onvif_port" value="{{ cam.onvif_port or 80 }}"></div>
-  <div><label for="onvif_user">Username</label><input type="text" name="onvif_user" id="onvif_user" value="{{ cam.onvif_user or '' }}" autocomplete="off"></div>
+  <p class="hint" style="margin:0 0 10px">Needed for live view, recording and automations.</p>
+  <div class="pick">
+  <label><input type="radio" name="feed" value="onvif" {{ 'checked' if cam.feed == 'onvif' }}><span>Ask the camera (ONVIF)<small>Coeus finds the streams with the camera's address and login, and asks again when they change.</small></span></label>
+  <label><input type="radio" name="feed" value="rtsp" {{ 'checked' if cam.feed != 'onvif' }}><span>Type the stream address<small>For a camera without ONVIF.</small></span></label></div>
+  <div id="onvifbox">{% if cam.feed == 'onvif' and cam.onvif_error %}<p class="flash error" id="onvif_now">{{ cam.onvif_error.partition(': ')[2] }} <button type="button" class="link" data-report-url="/api/cameras/{{ cam.id }}/report">Details</button></p>{% endif %}
+  <div class="row"><div><label for="onvif_host">Camera's IP address</label><input type="text" name="onvif_host" id="onvif_host" value="{{ cam.onvif_host or '' }}" placeholder="192.168.1.20" autocapitalize="none" autocomplete="off"></div>
+  <div><label for="onvif_port">Port <span class="hint">if unsure, leave it</span></label><input type="number" name="onvif_port" id="onvif_port" min="1" max="65535" value="{{ cam.onvif_port or 80 }}"></div>
+  <div><label for="onvif_user">Username</label><input type="text" name="onvif_user" id="onvif_user" value="{{ cam.onvif_user or '' }}" autocapitalize="none" autocomplete="off"></div>
   <div><label for="onvif_password">Password {% if cam.onvif_password %}<span class="hint">saved; leave blank to keep</span>{% endif %}</label><input type="password" name="onvif_password" id="onvif_password" autocomplete="new-password"></div></div>
-  <div class="form-foot"><button type="button" class="secondary small" onclick="probe()">Ask the camera</button><span id="probe_out" class="muted" role="status"></span></div></details></div></div>
+  <p class="hint">Many cameras need ONVIF switched on in their own app or web page first, some with an account of its own.</p>
+  <div id="whichbox" {{ 'hidden' if not cam.onvif_source }}><label for="onvif_source">Which camera of this recorder</label><select name="onvif_source" id="onvif_source"><option value="{{ cam.onvif_source or '' }}">{{ cam.onvif_source or 'The first' }}</option></select></div>
+  <div class="form-foot" style="margin-top:14px"><button type="button" class="secondary small" id="ask">Connect and show a picture</button><span id="probe_out" class="muted" role="status"></span></div></div>
+  <div id="rtspbox"><label for="rtsp_url">Stream address</label><input type="text" name="rtsp_url" id="rtsp_url" value="{{ '' if cam.feed == 'onvif' else cam.rtsp_url or '' }}" placeholder="rtsp://user:password@192.168.1.20:554/stream1" autocapitalize="none" autocomplete="off">
+  <label for="sub_rtsp_url">Smaller stream <span class="hint">optional; easier on the NAS for watching and live view</span></label><input type="text" name="sub_rtsp_url" id="sub_rtsp_url" value="{{ '' if cam.feed == 'onvif' else cam.sub_rtsp_url or '' }}" autocapitalize="none" autocomplete="off">
+  <div class="form-foot" style="margin-top:14px"><button type="button" class="secondary small" onclick="testStream()">Test the stream</button><span id="stream_out" class="muted" role="status"></span></div></div>
+  <img id="stream_preview" alt="Picture from the camera" hidden style="border-radius:10px;max-width:min(420px,100%);margin-top:12px"></div></div>
 
 <div class="step"><h2>Watching</h2><div>
   <label><input type="checkbox" name="monitor_enabled" {{ 'checked' if cam.monitor_enabled }}> Watch this camera live for motion and faces</label>
@@ -59,11 +64,16 @@
 const by=id=>document.getElementById(id);
 async function testStream(){const o=by('stream_out'),i=by('stream_preview');i.hidden=true;const urls=[['Main stream',by('rtsp_url').value.trim()],['Smaller stream',by('sub_rtsp_url').value.trim()]].filter(u=>u[1]);
   if(!urls.length){o.textContent='Type the address first.';return}const said=[];
-  for(const [n,url] of urls){o.textContent='Connecting…';const j=await postForm('/cameras/test-stream',{url});said.push(j.ok?`${n} works: ${j.width}×${j.height}${j.fps?', '+j.fps+' pictures a second':''}.`:`${n}: ${j.error}.`);if(j.ok&&i.hidden){i.src=j.preview;i.hidden=false}o.textContent=said.join(' ')}}
-async function testAccount(){const o=by('acct_out'),id=by('yt_account_id').value;if(!id){o.textContent='Choose an account first.';return}o.textContent='Asking YouTube…';const j=await postForm('/youtube/'+id+'/test');o.textContent=j.detail}
-async function probe(){const o=by('probe_out');if(!by('onvif_host').value.trim()){o.textContent='Type the camera’s IP address first.';return}o.textContent='Asking…';const j=await postForm('/cameras/onvif-probe',{host:by('onvif_host').value,port:by('onvif_port').value||80,username:by('onvif_user').value,password:by('onvif_password').value});
-  if(!j.ok){o.textContent='The camera didn’t answer: '+j.error;return}if(!j.profiles.length){o.textContent='It answered, but lists no streams.';return}
-  by('rtsp_url').value=j.profiles[0].uri;if(j.profiles.length>1)by('sub_rtsp_url').value=j.profiles.at(-1).uri;o.textContent='Filled in: '+j.profiles.map(p=>p.width+'×'+p.height).join(', ')}
+  for(const [n,url] of urls){o.textContent='Connecting…';const j=await postForm('/cameras/test-stream',{url});said.push(j.ok?`${n} works: ${j.width}×${j.height}${j.fps?', '+j.fps+' pictures a second':''}.`:`${n}: ${j.error}`);if(j.ok&&i.hidden){i.src=j.preview;i.hidden=false}o.textContent=said.join(' ');if(!j.ok)showProblem(`${n}: ${j.error}`,j.report,o)}}
+async function testAccount(){const o=by('acct_out'),id=by('yt_account_id').value;if(!id){o.textContent='Choose an account first.';return}o.textContent='Asking YouTube…';const j=await postForm('/youtube/'+id+'/test');o.textContent=j.detail;if(!j.ok)showProblem(j.detail,j.report,o)}
+const feed=[...document.querySelectorAll('[name=feed]')],which=by('onvif_source'),swap=()=>{by('onvifbox').hidden=!feed[0].checked;by('rtspbox').hidden=feed[0].checked;by('stream_preview').hidden=true};feed.forEach(r=>r.onchange=swap);swap();
+async function probe(){const o=by('probe_out'),i=by('stream_preview'),b=by('ask');i.hidden=true;if(by('onvif_now'))by('onvif_now').remove();if(!by('onvif_host').value.trim()){o.textContent='Type the camera’s IP address first.';return}
+  o.textContent='Asking the camera…';b.disabled=true;let j;try{j=await postForm('/cameras/onvif-probe',{host:by('onvif_host').value,port:by('onvif_port').value||80,username:by('onvif_user').value,password:by('onvif_password').value,source:which.value,camera_id:document.querySelector('[name=id]').value})}catch{j={ok:false,error:'Coeus didn’t answer. Try again.'}}finally{b.disabled=false}
+  if(!j.ok){o.textContent=j.error||'That didn’t work. Try again.';showProblem(o.textContent,j.report,o);return}
+  const size=s=>s.width?`${s.width}×${s.height}`:'found',moved=+by('onvif_port').value!==j.port;by('onvif_port').value=j.port;
+  by('whichbox').hidden=j.sources.length<2;which.replaceChildren(...(j.sources.length<2?[new Option('The first','')]:j.sources.map(s=>new Option(`${s.name}, ${size(s)}`,s.token,false,s.token===j.source))));
+  o.textContent=(moved?`Found ONVIF on port ${j.port}. `:'')+`Main stream ${size(j.main)}`+(j.small?`, smaller stream ${size(j.small)}.`:', no smaller one.')+(j.preview?' Save to use it.':' But no picture came.');if(j.preview){i.src=j.preview;i.hidden=false}else showProblem(j.error,j.report,o)}
+by('ask').onclick=probe;which.onchange=probe;
 const src=[...document.querySelectorAll('[name=source]')],arch=document.querySelector('[name=archive_enabled]'),fold=()=>{by('folderbox').hidden=!src[0].checked;const up=src[2].checked;if(up)arch.checked=true;arch.onclick=up?()=>false:null;arch.nextElementSibling.textContent=up?'Uploaded to YouTube through the day':'Back up every night to YouTube'};src.forEach(r=>r.onchange=fold);fold();
 {% if cam.id %}document.addEventListener('DOMContentLoaded',async()=>{const r=await fetch('/api/cameras/{{ cam.id }}/regions');if(!r.ok)return;const j=await r.json();
   const show=list=>{by('rlist').textContent=list.length?list.map(x=>x.name+(x.kind==='exclude'?' (ignored)':'')).join(', '):'No regions yet: the whole picture is watched.';Regions.preview(by('pic'),{{ cam.id }},list,(list[0]||{}).id,j.rotate)};show(j.regions);

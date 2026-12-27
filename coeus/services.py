@@ -15,6 +15,7 @@ from coeus import settings_store as ss
 from coeus.actions.engine import ActionEngine, ActionResult, EventContext, RuleView
 from coeus.config import Settings
 from coeus.db import session_scope
+from coeus.feeds import Feeds
 from coeus.live import LiveManager
 from coeus.llm.providers import LLMProvider, get_provider
 from coeus.models import (ActionLog, Camera, Event, FaceSample, Person, Rule,
@@ -52,6 +53,7 @@ class Runtime:
             log_result=self._log_action, get_config=self._config, describe=self._describe)
         self._cfg_cache: tuple[float, dict] = (0.0, {})
         self.recorders = RecorderManager(settings)
+        self.feeds = Feeds(self)
         self.live = LiveManager(settings.work_dir / "live", settings.ffmpeg)
         from coeus.automations import Automations
         self.automations = Automations(self)

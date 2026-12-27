@@ -392,3 +392,8 @@ input[type=file]::file-selector-button{margin-right:12px;border:0;border-radius:
 .days label:has(:checked){background:var(--signal);color:#171305}.days label:has(:focus-visible){outline:2px solid var(--signal);outline-offset:2px}
 @media (max-width:820px){.subnav a{padding:9px 13px}}
 @media (max-width:820px){.stats{grid-template-columns:1fr 1fr}.stat-card{min-width:0}}
+dialog.problem{width:min(640px,calc(100vw - 24px));max-width:none;max-height:calc(100dvh - 24px);box-sizing:border-box}dialog.problem p{margin:0 0 6px;overflow-wrap:anywhere}
+dialog.problem textarea{display:block;width:100%;height:min(320px,42dvh);margin:12px 0 16px;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;resize:none;box-sizing:border-box}
+dialog.problem .actions{align-items:center;flex-wrap:wrap}dialog.problem .actions .muted{flex:1;font-size:14px}
+button.link{all:unset;cursor:pointer;text-decoration:underline;text-underline-offset:3px;color:var(--ink);font-size:inherit}button.link:focus-visible{outline:2px solid var(--signal);outline-offset:3px;border-radius:4px}
+#onvifbox,#rtspbox{margin-top:14px}

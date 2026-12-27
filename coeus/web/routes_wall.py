@@ -122,6 +122,8 @@ def live_file(request: Request, cam_id: int, name: str, user: User = Depends(cur
     db.commit()  # don't hold the database while waiting for the camera
     path = request.app.state.runtime.live.file(cam_id, url, name)
     if path is None:
+        if name == "live.m3u8":
+            request.app.state.runtime.feeds.failed(cam_id)
         raise HTTPException(503, "The camera isn't answering")
     return FileResponse(path, headers={"Cache-Control": "no-store"}, media_type=(
         "application/vnd.apple.mpegurl" if name.endswith("m3u8") else "video/mp2t"))

@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from coeus import notify
+from coeus import feeds, notify, report
 from coeus import settings_store as ss
 from coeus.actions.engine import ACTION_TYPES, EVENT_TYPES
 from coeus.db import get_db
@@ -32,6 +32,8 @@ from coeus.security import (admin_user, authenticate, current_user, hash_passwor
 from coeus.services import rule_view
 from coeus.version import version
 from coeus.vision import faces as fr
+from coeus.vision import onvif
+from coeus.vision.stream import look
 from coeus.web import routes_setup
 from coeus.web.common import flash, redirect, render
 from coeus.web.routes_regions import grab
@@ -141,8 +143,7 @@ def dashboard(request: Request, user: User = Depends(admin_user), db: Session = 
 
 # --- Cameras ------------------------------------------------------------------
 
-CAMERA_FIELDS = ("name", "rtsp_url", "sub_rtsp_url", "onvif_host", "onvif_user",
-                 "recording_folder", "yt_title_template", "yt_name", "yt_prefix",
+CAMERA_FIELDS = ("name", "recording_folder", "yt_title_template", "yt_name", "yt_prefix",
                  "yt_date_format", "face_mode")
 
 
@@ -201,7 +202,9 @@ def camera_form(request: Request, cam_id: int | None = None, folder: str = "", s
     cam = db.get(Camera, cam_id) if cam_id else Camera(name=folder, recording_folder=folder,
                                                        face_mode="local",
                                                        detect_fps=5.0, cooldown_s=30,
-                                                       onvif_port=80, rotate=0, source=(
+                                                       onvif_port=80, rotate=0, feed=(
+                                                           "onvif" if source == "coeus"
+                                                           else "rtsp"), source=(
                                                            "coeus" if source == "coeus"
                                                            else "folder"))
     if cam is None:
@@ -226,12 +229,22 @@ async def camera_save(request: Request, user: User = Depends(admin_user),
     cam = db.get(Camera, int(cam_id)) if cam_id else Camera()
     if cam is None:
         raise HTTPException(404)
-    shows = (cam.source, cam.recording_folder, cam.rtsp_url if cam.source == "coeus" else "")
+    back = f"/cameras/{cam_id}/edit" if cam_id else "/cameras/new"
+    if not str(form.get("name") or "").strip():
+        flash(request, "Name is required", "error")
+        return redirect(back)
+    shows = (cam.source, cam.recording_folder,
+             feeds.identity(cam) if cam.source == "coeus" else "")
+    try:
+        steps: list[str] = []
+        feed, unanswered = await _feed_from_form(cam, form, steps)
+    except onvif.OnvifError as err:
+        flash(request, str(err), "error")
+        return redirect(back)
+    for f, value in feed.items():
+        setattr(cam, f, value)
     for f in CAMERA_FIELDS:
         setattr(cam, f, str(form.get(f, "")).strip())
-    if form.get("onvif_password"):
-        cam.onvif_password = str(form.get("onvif_password"))
-    cam.onvif_port = int(form.get("onvif_port") or 80)
     turn = str(form.get("rotate") or "0")
     cam.rotate = int(turn) if turn in ("90", "180", "270") else 0
     cam.source = "coeus" if form.get("source") in ("coeus", "upload") else "folder"
@@ -243,19 +256,17 @@ async def camera_save(request: Request, user: User = Depends(admin_user),
     acct_id = str(form.get("yt_account_id") or "")
     cam.yt_account_id = int(acct_id) if acct_id.isdigit() and db.get(YouTubeAccount, int(acct_id)) \
         else None
-    if not cam.name:
-        flash(request, "Name is required", "error")
-        return redirect("/cameras/new")
     wrong = names.problem(names.style_of(cam, name_defaults(db)))
     if wrong:
         flash(request, f"The video title can't be used. {wrong}", "error")
         db.rollback()
-        return redirect(f"/cameras/{cam_id}/edit" if cam_id else "/cameras/new")
+        return redirect(back)
     if cam.source == "coeus":
-        if not cam.rtsp_url:
-            flash(request, "To let Coeus record, add the camera's stream address", "error")
+        if cam.feed == "rtsp" and not cam.rtsp_url:
+            flash(request, "To let Coeus record, enter the camera's IP address and login, or its "
+                           "stream address", "error")
             db.rollback()
-            return redirect(f"/cameras/{cam_id}/edit" if cam_id else "/cameras/new")
+            return redirect(back)
         # The folder keeps its first name, so renaming a camera doesn't hide its recordings.
         own = settings_of(request).own_recordings_dir
         if not cam.recording_folder or not (own / cam.recording_folder).is_dir():
@@ -264,7 +275,7 @@ async def camera_save(request: Request, user: User = Depends(admin_user),
     # again when the camera now shows something else.
     wants_public = form.get("yt_visibility") == "public"
     if not wants_public or shows != (cam.source, cam.recording_folder,
-                                     cam.rtsp_url if cam.source == "coeus" else ""):
+                                     feeds.identity(cam) if cam.source == "coeus" else ""):
         cam.yt_public = False
     ask_public = wants_public and not cam.yt_public
     if not cam_id:
@@ -298,11 +309,74 @@ async def camera_save(request: Request, user: User = Depends(admin_user),
     elif ask_public:
         next_url = f"/cameras/{cam.id}/public"
     db.commit()
+    rt(request).feeds.forget(cam.id)
+    rt(request).feeds.steps[cam.id] = steps
     rt(request).sync_monitors()
-    flash(request, (problem or f"Saved camera {cam.name}.") + (
-        " Its videos stay private." if ask_public and problem else "") + switched,
-          "error" if problem else "ok")
+    said = (problem or f"Saved camera {cam.name}.") + (
+        " Its videos stay private." if ask_public and problem else "") + switched
+    if unanswered:
+        said += f" Its streams aren't known yet. {unanswered}" + (
+            "" if cam.onvif_error.startswith("login:") else " Coeus asks again by itself.")
+        next_url = next_url if problem or ask_public else f"/cameras/{cam.id}/edit"
+    flash(request, said, "error" if problem or unanswered else "ok",
+          onvif_report(db, unanswered, steps, cam.onvif_password) if unanswered else "")
     return redirect(next_url)
+
+
+def onvif_report(db: Session, error: str, steps: list[str], password: str = "") -> str:
+    return report.build("Asking a camera for its streams (ONVIF)", error, steps,
+                        [*report.known_secrets(db), password])
+
+
+@router.get("/api/cameras/{cam_id}/report")
+def camera_report(request: Request, cam_id: int, user: User = Depends(admin_user),
+                  db: Session = Depends(get_db, scope="function")):
+    """What happened when Coeus last asked this camera for its streams."""
+    cam = db.get(Camera, cam_id)
+    if cam is None:
+        raise HTTPException(404)
+    error = cam.onvif_error.partition(": ")[2] or "None at the moment"
+    return {"error": error, "report": onvif_report(
+        db, error, rt(request).feeds.steps.get(cam_id) or [
+            "Not asked since Coeus started. Press \"Connect and show a picture\" to ask now."])}
+
+
+def _saved_password(cam: Camera | None, host: str, user: str) -> str:
+    """The camera's saved password, only for the same address and username: it must not be
+    possible to send it to another device."""
+    same = cam is not None and (cam.onvif_host, cam.onvif_user) == (host, user)
+    return cam.onvif_password or "" if same else ""
+
+
+async def _feed_from_form(cam: Camera, form, steps: list[str]) -> tuple[dict, str]:
+    """(the camera's columns about its streams, what went wrong when asking the camera)."""
+    out = {f: str(form.get(f) or "").strip() for f in ("onvif_host", "onvif_user",
+                                                       "onvif_source")}
+    port = str(form.get("onvif_port") or "")
+    out["onvif_port"] = int(port) if port.isdigit() else 80
+    wants = form.get("feed") == "onvif" and out["onvif_host"]
+    if wants:
+        out["onvif_host"], out["onvif_port"] = onvif.tidy_host(out["onvif_host"],
+                                                               out["onvif_port"])
+    typed = str(form.get("onvif_password") or "")
+    out["onvif_password"] = typed or _saved_password(cam, out["onvif_host"], out["onvif_user"])
+    if not wants:
+        return {**out, "feed": "rtsp", "onvif_error": "",
+                "rtsp_url": str(form.get("rtsp_url") or "").strip(),
+                "sub_rtsp_url": str(form.get("sub_rtsp_url") or "").strip()}, ""
+    if cam.onvif_password and not out["onvif_password"] and out["onvif_user"]:
+        raise onvif.OnvifError("login", "Not saved: type the camera's password again, because its "
+                                        "address or username is new.")
+    new = Camera(feed="onvif", rtsp_url=cam.rtsp_url or "", sub_rtsp_url=cam.sub_rtsp_url or "",
+                 onvif_error="", **out)
+    changed = any(getattr(cam, k) != v for k, v in {**out, "feed": "onvif"}.items())
+    unanswered = ""
+    if changed or cam.onvif_error or not cam.rtsp_url:
+        unanswered = await run_in_threadpool(feeds.fill_in, new, steps)
+        if unanswered and feeds.identity(new) != feeds.identity(cam):
+            new.rtsp_url = new.sub_rtsp_url = ""  # they belong to what was here before
+    return {k: getattr(new, k) for k in (*out, "feed", "onvif_error", "rtsp_url",
+                                         "sub_rtsp_url")}, unanswered
 
 
 @router.get("/cameras/{cam_id}/public")
@@ -352,40 +426,71 @@ def camera_delete(request: Request, cam_id: int, user: User = Depends(admin_user
 
 
 @router.post("/cameras/onvif-probe")
-def onvif_probe(host: str = Form(...), port: int = Form(80), username: str = Form(""),
-                password: str = Form(""), user: User = Depends(admin_user)):
-    from coeus.vision.onvif import get_stream_uris
+def onvif_probe(request: Request, host: str = Form(""), port: int = Form(80),
+                username: str = Form(""), password: str = Form(""), source: str = Form(""),
+                camera_id: str = Form(""), user: User = Depends(admin_user),
+                db: Session = Depends(get_db, scope="function")):
+    """Try a camera's ONVIF login before saving it: its streams and a picture."""
+    username = username.strip()
     try:
-        return JSONResponse({"ok": True, "profiles": get_stream_uris(host, port, username,
-                                                                     password)})
-    except Exception as err:  # noqa: BLE001
-        return JSONResponse({"ok": False, "error": str(err)}, status_code=200)
+        host, port = onvif.tidy_host(host, port)
+        cam = db.get(Camera, int(camera_id)) if camera_id.isdigit() else None
+        if not password:
+            password = _saved_password(cam, host, username)
+            if cam and cam.onvif_password and username and not password:
+                raise onvif.OnvifError("login", "Type the camera's password again, because its "
+                                                "address or username is new.")
+        db.commit()  # don't hold the database while waiting for the camera
+        answer = onvif.ask(host, port, username, password)
+    except onvif.OnvifError as err:
+        return {"ok": False, "kind": err.kind, "error": str(err),
+                "report": onvif_report(db, str(err), err.steps, password)}
+    main, small = answer.streams(source)
+    size = lambda p: {"width": p.width, "height": p.height} if p else None  # noqa: E731
+    seen, steps = None, list(answer.steps)
+    for p in filter(None, (main, small)):
+        seen = look(p.uri, settings_of(request).ffmpeg)
+        steps.append(f"A picture from {p.name}: " + ("came" if seen.jpeg else
+                                                     f"none. ffmpeg said: {seen.said}"))
+        if seen.jpeg:
+            break
+    trouble = "" if seen.jpeg else f"The camera named its streams, but no picture came. {seen.problem}"
+    names_of = {s: answer.streams(s)[0] for s in answer.sources}
+    return {"ok": True, "port": answer.port, "main": size(main), "small": size(small),
+            "source": main.source, "sources": [{"token": s, "name": p.name, **size(p)}
+                                               for s, p in names_of.items()],
+            "preview": preview_of(seen.jpeg) if seen.jpeg else "", "error": trouble,
+            "report": onvif_report(db, trouble, steps, password) if trouble else ""}
+
+
+def preview_of(jpeg: bytes, width: int = 640) -> str:
+    """A small picture to put straight into the page."""
+    import base64
+    import cv2
+    frame = fr.decode_image(jpeg)
+    if frame is not None and frame.shape[1] > width:
+        h, w = frame.shape[:2]
+        jpeg = cv2.imencode(".jpg", cv2.resize(frame, (width, int(width * h / w))))[1].tobytes()
+    return "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()
 
 
 @router.post("/cameras/test-stream")
-def camera_test_stream(url: str = Form(...), user: User = Depends(admin_user)):
-    import base64
-    import cv2
-    if not url.startswith(("rtsp://", "rtsps://", "http://", "https://")):
-        return JSONResponse({"ok": False, "error": "URL must start with rtsp:// or http(s)://"})
-    cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG)
-    try:
-        if not cap.isOpened():
-            return JSONResponse({"ok": False, "error": "cannot open stream (address, login "
-                                                       "or network)"})
-        for _ in range(15):
-            ok, frame = cap.read()
-            if ok and frame is not None:
-                h, w = frame.shape[:2]
-                small = cv2.resize(frame, (320, int(320 * h / w))) if w > 320 else frame
-                _, buf = cv2.imencode(".jpg", small)
-                return JSONResponse({"ok": True, "width": w, "height": h,
-                                     "fps": round(cap.get(cv2.CAP_PROP_FPS) or 0, 1),
-                                     "preview": "data:image/jpeg;base64,"
-                                                + base64.b64encode(buf.tobytes()).decode()})
-        return JSONResponse({"ok": False, "error": "connected but no frames were decoded"})
-    finally:
-        cap.release()
+def camera_test_stream(request: Request, url: str = Form(...), user: User = Depends(admin_user),
+                       db: Session = Depends(get_db, scope="function")):
+    url = url.strip()
+    if not url.lower().startswith(("rtsp://", "rtsps://", "http://", "https://")):
+        return {"ok": False, "error": "The address has to start with rtsp://"}
+    seen = look(url, settings_of(request).ffmpeg)
+    frame = fr.decode_image(seen.jpeg) if seen.jpeg else None
+    if frame is None:
+        error = seen.problem or "The picture can't be read."
+        password = report.in_address(url)
+        return {"ok": False, "error": error, "report": report.build(
+            "Testing a stream address", error,
+            [f"Opened {url}", f"ffmpeg said: {seen.said or 'nothing'}"],
+            [*report.known_secrets(db), *password])}
+    return {"ok": True, "width": frame.shape[1], "height": frame.shape[0], "fps": seen.fps,
+            "preview": preview_of(seen.jpeg)}
 
 
 @router.get("/cameras/{cam_id}/snapshot.jpg")
@@ -552,6 +657,28 @@ def jobs_page(request: Request, user: User = Depends(admin_user), db: Session = 
                   progress=dict(archive.PROGRESS), state=_queue_state(jobs),
                   tries=archive.max_tries(db),
                   quotas={a.id: archive.quota_state(db, a) for a in accounts})
+
+
+@router.get("/api/jobs/{job_id}/report")
+def job_report(request: Request, job_id: int, user: User = Depends(admin_user),
+               db: Session = Depends(get_db, scope="function")):
+    job = db.get(ArchiveJob, job_id)
+    if job is None:
+        raise HTTPException(404)
+    error = job.error or "None"
+    facts = [f"State: {job.status}, {job.failures or 0} failed tries of {archive.max_tries(db)}, "
+             f"started {job.attempts or 0} times",
+             f"Part {job.part} of {job.parts} of {job.day}: {len(job.segments or [])} files, "
+             f"{(job.duration_s or 0) / 3600:.1f} hours, picture {job.picture or 'not known yet'}"]
+    if job.skipped:
+        facts.append(f"{len(job.skipped)} files couldn't be read")
+    if job.video_id:
+        facts.append(f"YouTube has it: {'yes' if job.confirmed == 'yes' else 'not confirmed'}")
+    _, acct = archive._job_account(db, job)
+    if acct and acct.auth_error:
+        facts.append(f"The YouTube account needs a new sign-in: {acct.auth_error}")
+    return {"error": error, "report": report.build("Backing up to YouTube", error, facts,
+                                                   report.known_secrets(db))}
 
 
 @router.post("/jobs/{job_id}/retry")
@@ -956,41 +1083,48 @@ async def settings_save(request: Request, user: User = Depends(admin_user),
     then = str(form.get("then") or "")
     if then in ("mail", "ai", "ha"):
         # The tests ask other servers and may take a while, so they run off the event loop.
-        ok, said = await run_in_threadpool(TESTS[then], request)
-        flash(request, f"Saved. {said}", "ok" if ok else "error")
+        steps: list[str] = []
+        ok, said = await run_in_threadpool(TESTS[then][1], request, steps)
+        flash(request, f"Saved. {said}", "ok" if ok else "error", "" if ok or not steps else
+              report.build(TESTS[then][0], said, steps, report.known_secrets(db)))
         return redirect(f"/settings#{then}")
     flash(request, "Settings saved")
     return redirect("/settings")
 
 
-def _try_ha(request: Request) -> tuple[bool, str]:
+def _try_ha(request: Request, steps: list[str]) -> tuple[bool, str]:
     import httpx
     conf = rt(request)._config()
     if not conf["ha.url"] or not conf["ha.token"]:
         return False, "Home Assistant needs an address and a token."
+    steps.append(f"Asked {conf['ha.url'].rstrip('/')}/api/")
     try:
         r = httpx.get(f"{conf['ha.url'].rstrip('/')}/api/", timeout=8,
                       headers={"Authorization": f"Bearer {conf['ha.token']}"})
     except Exception as err:  # noqa: BLE001
+        steps.append(f"{type(err).__name__}: {err}")
         return False, f"Home Assistant can't be reached: {err}"
+    steps.append(f"HTTP {r.status_code}: {r.text[:500]}")
     if r.status_code == 401:
         return False, "Home Assistant doesn't accept this token."
     return (True, "Home Assistant answered.") if r.status_code == 200 else (
         False, f"Home Assistant answered with an error (HTTP {r.status_code}).")
 
 
-def _try_mail(request: Request) -> tuple[bool, str]:
+def _try_mail(request: Request, steps: list[str]) -> tuple[bool, str]:
     cfg = notify.mail_config()
     if not notify.is_configured(cfg):
         return False, "Fill in the mail server and who gets the emails."
     try:
-        notify.send(cfg, "Coeus: test email", "This is a test. Failure emails will arrive here.")
+        notify.send(cfg, "Coeus: test email", "This is a test. Failure emails will arrive here.",
+                    steps)
     except Exception as err:  # noqa: BLE001
+        steps.append(f"Then: {type(err).__name__}: {err}")
         return False, f"The mail server refused: {err}"
     return True, f"A test email is on its way to {cfg['to']}."
 
 
-def _try_ai(request: Request) -> tuple[bool, str]:
+def _try_ai(request: Request, steps: list[str]) -> tuple[bool, str]:
     provider = rt(request).llm()
     if provider is None and rt(request).llm_error:
         return False, f"This AI can't be used: {rt(request).llm_error}"
@@ -1002,14 +1136,18 @@ def _try_ai(request: Request) -> tuple[bool, str]:
     cv2.rectangle(img, (110, 60), (210, 200), (40, 40, 160), -1)
     ok, buf = cv2.imencode(".jpg", img)
     label = f"{CATALOG[provider.name].label} ({provider.model})"
+    steps.append(f"Sent a drawn test picture to {label}"
+                 + (f" at {provider.base_url}" if provider.base_url else ""))
     try:
         text = provider.describe(buf.tobytes(), "test", "test")
     except Exception as err:  # noqa: BLE001
+        steps.append(f"It said: {type(err).__name__}: {err}")
         return False, f"{label} didn't work: {err}"
     return True, f"{label} looked at a test picture and said: {text[:200]}"
 
 
-TESTS = {"ha": _try_ha, "mail": _try_mail, "ai": _try_ai}
+TESTS = {"ha": ("Testing Home Assistant", _try_ha), "mail": ("Sending a test email", _try_mail),
+         "ai": ("Testing the AI", _try_ai)}
 
 
 # --- Users --------------------------------------------------------------------

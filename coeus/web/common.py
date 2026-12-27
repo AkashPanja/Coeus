@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import secrets
+
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -61,12 +63,27 @@ templates.env.globals["csrf_token"] = csrf_token
 
 def render(request: Request, name: str, **ctx):
     ctx.setdefault("user", getattr(request.state, "user", None))
-    ctx.setdefault("flash", request.session.pop("flash", None))
+    ctx.setdefault("flash", _flash_of(request))
     return templates.TemplateResponse(request, name, ctx)
 
 
-def flash(request: Request, message: str, kind: str = "ok") -> None:
+def flash(request: Request, message: str, kind: str = "ok", report: str = "") -> None:
+    """A message for the next page. A report opens as a pop-up that can be copied."""
     request.session["flash"] = {"message": message, "kind": kind}
+    if report:  # too long for the cookie that holds the session
+        reports = request.app.state.reports
+        key = secrets.token_urlsafe(8)
+        reports[key] = report
+        while len(reports) > 20:
+            reports.pop(next(iter(reports)), None)
+        request.session["flash"]["report"] = key
+
+
+def _flash_of(request: Request) -> dict | None:
+    found = request.session.pop("flash", None)
+    if found and found.get("report"):
+        found["report"] = request.app.state.reports.pop(found["report"], "")
+    return found
 
 
 def redirect(url: str) -> RedirectResponse:

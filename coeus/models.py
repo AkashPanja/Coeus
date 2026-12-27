@@ -49,6 +49,10 @@ class Camera(Base):
     monitor_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     rtsp_url: Mapped[str] = mapped_column(String(512), default="")
     sub_rtsp_url: Mapped[str] = mapped_column(String(512), default="")
+    # Where the two addresses come from: typed in, or the camera's own answer (coeus/feeds.py).
+    feed: Mapped[str] = mapped_column(String(16), default="rtsp")  # rtsp|onvif
+    onvif_source: Mapped[str] = mapped_column(String(128), default="")  # one camera of a recorder
+    onvif_error: Mapped[str] = mapped_column(Text, default="")  # why the last question failed
     onvif_host: Mapped[str] = mapped_column(String(128), default="")
     onvif_port: Mapped[int] = mapped_column(Integer, default=80)
     onvif_user: Mapped[str] = mapped_column(String(128), default="")

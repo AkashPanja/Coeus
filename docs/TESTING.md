@@ -35,6 +35,7 @@ The last line says `5 passed, 0 failed`.
 | Automations | Call its address with a wrong token; make a new address | 404; the old address stops working |
 | Automations | Delete its region | It says it stopped and asks for another region |
 | People | Upload a photo with no face, or with two | It says what is wrong with it |
+| Camera | Press "Connect and show a picture" with a wrong address | A window says why; Copy works; the text has no password |
 | Queue | Back up a day | Joining, then uploading, move in percent without a reload |
 | Settings, Video titles | Take `{date}` out of the order of words | The preview adds something, so that titles stay unique |
 | Camera | Choose "Record, upload and keep no copy here" without a YouTube account | It asks for an account |
@@ -48,7 +49,8 @@ The last line says `5 passed, 0 failed`.
 1. **Docker.** Follow the README on the NAS. The build passes and the container is healthy.
 2. **Recordings.** Every real camera folder is found. The wall plays yesterday at the right time of
    day. If it is off by hours, `TZ` is wrong.
-3. **Live.** Add the RTSP address, press Test the stream, open the wall and press Live.
+3. **Live.** Enter the camera's address and login under "Ask the camera (ONVIF)", press "Connect and show
+   a picture", save, open the wall and press Live. Try a typed stream address too.
 4. **YouTube.** Connect an account and back up one past day of one camera. The video is private, in
    its camera's playlist, and its chapters match the clock. Back up the next day: same playlist. It has the camera's sound.
    Make a camera that shows nothing private public and back up a day: the video is public, **Queue**

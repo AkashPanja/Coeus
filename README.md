@@ -32,8 +32,8 @@ The pictures on this page show drawn sample footage.
 - **Backup to your own YouTube.** Every night the day before is joined into long videos, one set
   per camera, without losing quality, and uploaded to your channel as private.
   A camera can be made public instead, after a warning.
-- **Works with or without Surveillance Station.** Coeus only reads its folders, or records RTSP
-  cameras itself.
+- **Works with or without Surveillance Station.** Coeus only reads its folders, or records
+  cameras itself. It finds a camera's streams over ONVIF, or takes an RTSP address.
 - **No storage? Upload only.** Coeus can record a camera, upload it every few hours and delete its own
   files once YouTube has the video.
 - **Your rules.** How often a failed upload is tried, when Coeus's own old recordings go and how the

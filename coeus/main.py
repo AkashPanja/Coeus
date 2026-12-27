@@ -32,6 +32,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("apscheduler").setLevel(logging.WARNING)  # it notes every run of every job
     log.info("Coeus version %s", version.text())
     settings.ensure_dirs()
     init_engine(settings.db_url)
@@ -61,6 +62,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             from coeus.jobs.scheduler import build_scheduler
             archive.recover_interrupted()
             sched = build_scheduler(settings)
+            sched.add_job(runtime.feeds.check, "interval", minutes=1, id="feeds",
+                          max_instances=1, coalesce=True)
             sched.start()
             app.state.scheduler = sched
             runtime.sync_monitors()
@@ -74,6 +77,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.runtime = runtime
     app.state.scheduler = None
+    app.state.reports = {}  # texts of pop-ups for the next page (web/common.py)
     app.state.started = time.monotonic()
     app.add_middleware(SessionMiddleware, secret_key=secret_key,
                        session_cookie="coeus_session", same_site="lax",

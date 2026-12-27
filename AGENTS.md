@@ -43,13 +43,15 @@ recorder and the live camera.
 | `coeus/jobs/keep.py` | Deleting Coeus's own recordings, asking YouTube whether it has a video, cameras without a local copy |
 | `coeus/youtube/names.py`, `coeus/updates.py` | Video titles; the daily look for a newer version |
 | `coeus/notify.py` | Failure emails |
-| `coeus/vision/` | Motion, regions, faces (YuNet, SFace), people (NanoDet), ONVIF, live monitor |
+| `coeus/vision/` | Motion, regions, faces (YuNet, SFace), people (NanoDet), live monitor, one picture from a stream (`stream.py`) |
+| `coeus/vision/onvif.py`, `coeus/feeds.py` | Asking a camera for its streams; cameras that take their addresses from it, and asking again |
+| `coeus/report.py` | The text of the error window that people copy, with secrets taken out |
 | `coeus/automations.py` | One run: watch the region, find who it is, decide, call |
 | `coeus/actions/engine.py` | Alerts, webhook and Home Assistant calls |
 | `coeus/llm/providers.py` | AI providers; `CATALOG` lists them |
 | `coeus/web/` | Routes by area (`routes_wall.py`, `routes_regions.py`, `routes_automations.py`, `routes_youtube.py`, `routes_setup.py`, the rest in `routes.py`), templates |
 | `coeus/web/static/` | `wall.js` (one clock drives all tiles), `regions.js` (region editor), `actions.js`, `app.js`, `style.css` |
-| `tests/` | pytest; `conftest.py` builds fake camera folders; `fixtures/first_version.sql` is an old database |
+| `tests/` | pytest; `conftest.py` builds fake camera folders; `onvif_camera.py` is a pretend ONVIF camera; `fixtures/first_version.sql` is an old database |
 
 ## Rules for changes
 
@@ -64,7 +66,8 @@ recorder and the live camera.
   private. Always send YouTube a visibility: without one it makes a video public.
 * One camera is analysed live by default (`live.max_cameras`). Keep it that way.
 * Every POST needs the CSRF token. Only `/api/hooks/*` is exempt, because its token is the secret.
-* Secrets must never appear in full in pages or logs.
+* Secrets must never appear in full in pages or logs. A text that people copy goes through
+  `report.build` with `report.known_secrets`; add new kinds of secrets there.
 * An automation whose region is gone, or that allows nobody, must not call anything.
 * Say "region" in the interface; the tables and code say zone.
 * Check every changed screen at 390 px with a finger and at desktop size.

@@ -261,7 +261,8 @@ def test_credentials(credentials_info: dict | None,
         if "invalid_grant" in msg:
             msg = ("Google rejected the saved token (revoked, or expired because the OAuth "
                    "consent screen is in 'Testing' mode: tokens then last 7 days). Reconnect.")
-        return {"ok": False, "detail": msg[:500], "channel_title": "", "channel_id": ""}
+        return {"ok": False, "detail": msg[:500], "channel_title": "", "channel_id": "",
+                "said": f"{type(err).__name__}: {err}"}
     items = resp.get("items", [])
     if not items:
         return {"ok": False, "detail": "Signed in, but this Google account has no YouTube "

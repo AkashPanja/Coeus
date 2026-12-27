@@ -30,8 +30,15 @@ on a camera's picture; the database calls it a zone.
   ms>-<n>.mp4`. Folders that start with `@`, and folders without such files, are not cameras.
 - The library picker finds the folder that holds the camera folders inside the mounted path, and
   never leaves that path.
-- ONVIF can fill in a camera's stream addresses. A camera has a main stream and an optional smaller
-  one for watching and live view. A picture can be turned by 90, 180 or 270 degrees.
+- A camera has a main stream and an optional smaller one for watching and live view. Each camera gets
+  them in one of two ways: **ONVIF**, where Coeus asks the camera with its address and login, or
+  typed stream addresses.
+- ONVIF works with cameras whose clock is wrong, with either kind of login (WS-Security or HTTP
+  digest), on another usual port, with an internal address in the answer, and with only the newer
+  media service. The camera is asked again when a stream fails, but not for hours after a refused
+  login, because that can lock its account. A saved password only goes to the same address and
+  username.
+- A picture can be turned by 90, 180 or 270 degrees.
 
 ## 3. Wall and timeline
 
@@ -131,6 +138,10 @@ on a camera's picture; the database calls it a zone.
 
 - Every screen works at phone width with a finger, and on a desktop with mouse and keyboard.
 - Secrets are never shown in full in pages or logs.
+- **Errors can be copied.** Tests of a camera, a stream, YouTube, email, AI and Home Assistant, and
+  failed uploads, open a window with the reason and a text to copy: the version, what was tried step
+  by step, and what the other side said. Passwords, keys, tokens and logins are taken out. Copying
+  works over plain HTTP and on a phone.
 - The recordings mount is read-only. Everything Coeus writes is in its data folder.
 - A restart loses no queued backup.
 - Settings and Backup, System show the running version. Once a day Coeus looks on Docker Hub for a

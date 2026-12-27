@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from coeus import report
 from coeus import settings_store as ss
 from coeus.db import get_db, session_scope
 from coeus.jobs import archive
@@ -136,13 +137,17 @@ def account_connect(request: Request, aid: int, redirect_url: str = Form(...),
         acct.auth_error = ""
         archive.retry_waiting(db, acct)
     except Exception as err:  # noqa: BLE001
-        flash(request, f"Google did not accept that: {err}", "error")
+        flash(request, f"Google did not accept that: {err}", "error", report.build(
+            "Connecting a YouTube account", "Google did not accept the pasted address",
+            [f"It said: {type(err).__name__}: {err}"],
+            [*report.known_secrets(db), redirect_url, verifier]))
         return redirect(f"/youtube/{aid}/connect?next={quote(_safe_next(next))}")
     request.session.pop(f"yt_verifier_{aid}", None)
     request.session.pop(f"yt_url_{aid}", None)
     db.commit()
     result = _run_test(db, acct)
-    flash(request, f"{acct.name}: {result['detail']}", "ok" if result["ok"] else "error")
+    flash(request, f"{acct.name}: {result['detail']}", "ok" if result["ok"] else "error",
+          result.get("report", ""))
     return redirect(_safe_next(next))
 
 
@@ -166,6 +171,11 @@ def _run_test(db: Session, acct: YouTubeAccount) -> dict:
         acct.channel_title, acct.channel_id = result["channel_title"], result["channel_id"]
     blocked, count, cap = archive.quota_state(db, acct)
     result["quota"] = f"{count}/{cap} uploads today" + (" · quota exhausted" if blocked else "")
+    if not result["ok"]:
+        result["report"] = report.build("Testing a YouTube account", result["detail"], [
+            "Asked YouTube for the channel of this sign-in",
+            f"It said: {result.pop('said', '') or result['detail']}", result["quota"]],
+            report.known_secrets(db))
     db.commit()
     return result
 
@@ -179,7 +189,7 @@ def account_test(request: Request, aid: int, user: User = Depends(admin_user), d
     if _wants_json(request):
         return JSONResponse(result)
     flash(request, f"{acct.name}: {result['detail']} ({result['quota']})",
-          "ok" if result["ok"] else "error")
+          "ok" if result["ok"] else "error", result.get("report", ""))
     return redirect("/youtube")
 
 

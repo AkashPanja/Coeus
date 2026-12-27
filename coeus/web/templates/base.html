@@ -33,7 +33,7 @@
   </form>
 </nav>
 <main class="content"><div class="content-inner">
-{% if flash %}<div class="flash {{ flash.kind }}" role="status">{{ flash.message }}</div>{% endif %}
+{% if flash %}<div class="flash {{ flash.kind }}" role="status"{% if flash.report %} data-report="{{ flash.report }}"{% endif %}>{{ flash.message }}</div>{% endif %}
 {% block content %}{% endblock %}
 </div></main>
 <nav class="tabs" aria-label="Main">

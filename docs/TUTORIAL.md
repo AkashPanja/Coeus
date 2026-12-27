@@ -111,19 +111,15 @@ open it again.
 ![Backup, with the four camera folders and where each one uploads to](images/backup.jpg)
 
 For live view and automations, Coeus also needs the camera's own stream. Open **Cameras**, press
-**Edit** and enter the **Stream address**. It looks like
-`rtsp://user:password@192.168.1.20:554/stream1`; the camera's manual or app has the exact one.
-**Test the stream** tells you if it works.
+**Edit** and [connect it](#connect-the-cameras-stream).
 
 **Without Surveillance Station**
 
 1. Open **Cameras** and press **Add a camera**.
 2. Give it a name and choose **Let Coeus record it**.
-3. Enter the stream address. If you don't know it, open **Ask the camera for its stream addresses
-   (ONVIF)**.
-4. Press **Test the stream**, then **Save**.
+3. [Connect its stream](#connect-the-cameras-stream), then press **Save**.
 
-![A new camera: its name, where its recordings come from and its stream address](images/camera.jpg)
+![A new camera: its name, where its recordings come from and how Coeus gets its stream](images/camera.jpg)
 
 Allow 10 to 15 GB per camera and day when Coeus records. It deletes its own recordings after 7 days,
 or later if YouTube doesn't have them yet. Change that in **Settings**, **What Coeus records itself**.
@@ -143,6 +139,29 @@ files of that time once YouTube has finished with it.
   watch them on YouTube.
 - It takes a steady internet connection: one camera at 4 Mbit/s needs a little more than 4 Mbit/s of
   upload, day and night.
+
+### Connect the camera's stream
+
+**Ask the camera (ONVIF)** is the easy way, and nearly every network camera knows it.
+
+1. In the camera's own app or web page, switch ONVIF on if it is a setting there. Some cameras want an
+   account just for ONVIF: Hikvision has it under its integration settings, Tapo calls it the camera
+   account.
+2. In Coeus enter the camera's IP address and that username and password. Leave the port as it is if you
+   don't know it: Coeus also looks on the usual ones.
+3. Press **Connect and show a picture**, then **Save**.
+
+Coeus takes the sharpest stream for recording and a smaller one for the wall. If a stream stops
+working, it asks the camera again by itself. Give the camera a fixed IP address in your router, so that
+Coeus always finds it.
+
+**Type the stream address** is for a camera without ONVIF. It looks like
+`rtsp://user:password@192.168.1.20:554/stream1`; the camera's manual or app has the exact one.
+**Test the stream** tells you if it works.
+
+**If it doesn't work**, a window says why. **Copy** puts everything that was tried on your clipboard, so
+that you can send it to someone who helps. Passwords, keys and logins are left out. The tests for
+YouTube, email and AI have the same window, and so has **Details** in the queue.
 
 ## 4. Watch live and look back
 
@@ -338,7 +357,9 @@ Configurations**.
 | The page to create a login has closed | Restart the project. It opens for another 30 minutes. |
 | No camera folders are found | The path to the left of `:/recordings:ro` must be the folder that holds the camera folders. Then choose it under Backup, Use another folder. |
 | Recordings are there, but at the wrong hour | `TZ` isn't the time zone of the NAS and the cameras. Correct it and build the project again. |
-| Recordings play, but live doesn't | Live needs the stream address on the camera's page. Test the stream there. |
+| Recordings play, but live doesn't | Live needs the camera's stream. [Connect it](#connect-the-cameras-stream) on the camera's page. |
+| ONVIF: the camera refuses the login | Use the camera's ONVIF account, which can differ from the one for its app. After several wrong tries, wait half an hour: many cameras lock the login for a while. |
+| ONVIF: nothing answers, or not on this port | Check the camera's IP address, and that ONVIF is switched on in its app. The NAS and the camera must be in the same network. |
 | A password or key with a `$` in it doesn't work | Write `$$` for each `$` in the compose text. |
 | YouTube asks for a new sign-in every week | Publish the app: Google Auth Platform, Audience, Publish app. Then sign in again in Coeus. |
 | Uploads wait until the next day | The daily limit is used up. Coeus goes on by itself. |
@@ -349,5 +370,5 @@ Configurations**.
 | An upload failed | Backup, Queue has the reason and lets you try again. |
 | A webhook has no link to the picture, or an email no link to Coeus | Set `COEUS_PUBLIC_URL` to the address you open Coeus at. |
 
-Still stuck? The log in Container Manager, under Container, `coeus`, usually says why. If you open an
+Still stuck? The log in Container Manager, under Container, `coeus`, usually says why. The window with an error has a **Copy** button. If you open an
 [issue](https://github.com/AkashPanja/Coeus/issues) with it, first take out addresses, names and passwords.

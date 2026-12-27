@@ -1,8 +1,6 @@
 """Regions of a camera: the full-screen editor, saving, and the picture it draws on."""
 from __future__ import annotations
 
-import subprocess
-
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import select
@@ -15,6 +13,7 @@ from coeus.models import Automation, Camera, Clip, Rule, User, Zone
 from coeus.recordings import clips
 from coeus.recordings.synology import days_on_disk
 from coeus.security import admin_user
+from coeus.vision.stream import look
 from coeus.web.common import redirect, render
 
 router = APIRouter()
@@ -146,16 +145,7 @@ async def regions_save(request: Request, cam_id: int, user: User = Depends(admin
 
 def grab(source: str, ffmpeg: str) -> bytes | None:
     """One picture from a stream or a recorded file, giving up after a few seconds."""
-    cmd = [ffmpeg, "-nostdin", "-v", "error"]
-    if source.startswith("rtsp"):
-        cmd += ["-rtsp_transport", "tcp", "-timeout", "6000000",
-                "-analyzeduration", "1000000", "-probesize", "1000000"]
-    cmd += ["-i", source, "-frames:v", "1", "-q:v", "2", "-f", "image2", "-c:v", "mjpeg", "-"]
-    try:
-        done = subprocess.run(cmd, capture_output=True, timeout=15, check=True)
-    except (subprocess.SubprocessError, OSError):
-        return None
-    return done.stdout or None
+    return look(source, ffmpeg).jpeg
 
 
 def from_recording(db: Session, request: Request, cam: Camera) -> bytes | None:
@@ -188,6 +178,8 @@ def picture(request: Request, cam_id: int, user: User = Depends(admin_user), db:
     for url in urls:
         data = data or grab(url, request.app.state.settings.ffmpeg)
     if data is None:
+        if urls:
+            request.app.state.runtime.feeds.failed(cam_id)
         mon = request.app.state.runtime.monitors.get(cam_id)
         data = (mon.latest_jpeg() if mon else None) or from_recording(db, request, cam)
     if data is None:
