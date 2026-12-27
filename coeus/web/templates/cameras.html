@@ -10,7 +10,7 @@
 <td>{{ 'Coeus' if c.source == 'coeus' else ('Surveillance Station' if c.recording_folder else 'Nothing yet') }}</td>
 <td>{% if c.monitor_enabled %}<span><span class="badge {{ 'live' if st and st.state == 'online' else (st.state if st else '') }}">{{ {'online': 'Live', 'connecting': 'Connecting', 'reconnecting': 'Reconnecting', 'error': 'Not answering'}.get(st.state, st.state) if st else 'Starting' }}</span></span>{% else %}<span class="muted">No</span>{% endif %}</td>
 <td><a href="/cameras/{{ c.id }}/regions">{{ c.zones|length or 'Draw one' }}{{ ' region' ~ ('s' if c.zones|length != 1) if c.zones }}</a></td>
-<td>{% if c.archive_enabled %}<span class="badge ok">On</span>{% else %}<span class="muted">Off</span>{% endif %}</td>
+<td><span>{% if c.archive_enabled %}<span class="badge ok">On</span>{% else %}<span class="muted">Off</span>{% endif %}{% if c.yt_public %} <span class="badge public">Public</span>{% endif %}</span></td>
 <td><span><a class="btn small secondary" href="/cameras/{{ c.id }}/edit">Edit</a></span></td></tr>
 {% endfor %}</table></div>
 {% else %}<div class="card"><p>No cameras yet. Connect one by its stream address and Coeus records it, or use the recordings that Surveillance Station already makes.</p></div>{% endif %}

@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %}Backup{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>Backup</h1><div class="sub">Every night the day before is joined into one video per camera and uploaded to YouTube as private. The wall always plays from your own recordings.</div></div></div>
+<div class="page-head"><div><h1>Backup</h1><div class="sub">Every night the day before is joined into one video per camera and uploaded to YouTube, private unless you make a camera public. The wall always plays from your own recordings.</div></div></div>
 {% include "_backup_nav.html" %}
 {% if not folders %}<div class="card"><p>No recordings here yet: <code>{{ root }}</code> holds no camera folders.</p><div class="actions"><a class="btn" href="/library">Choose the recordings folder</a><a class="btn secondary" href="/cameras/new?source=coeus">Let Coeus record a camera</a></div></div>
 {% else %}
@@ -10,7 +10,7 @@
 <tr><td><a href="/recordings/{{ f|urlencode }}"><strong>{{ f }}</strong></a></td>
 {% if c %}{% set a = accounts|selectattr('id', 'equalto', c.yt_account_id)|first %}
 {% if renamed.any %}<td>{% if c.name != f %}<a href="/cameras/{{ c.id }}/edit">{{ c.name }}</a>{% endif %}</td>{% endif %}
-<td>{% if a %}<span>{{ a.name }}{% if not a.connected or a.auth_error %} <a class="badge failed" href="/youtube">sign in again</a>{% endif %}</span>{% else %}<span class="muted">Nothing chosen</span>{% endif %}</td>
+<td><span>{% if a %}{{ a.name }}{% if not a.connected or a.auth_error %} <a class="badge failed" href="/youtube">sign in again</a>{% endif %}{% else %}<span class="muted">Nothing chosen</span>{% endif %}{% if c.yt_public %} <a class="badge public" href="/cameras/{{ c.id }}/edit" title="Everyone can watch its new uploads">Public</a>{% endif %}</span></td>
 <td>{% if c.archive_enabled %}<span class="badge ok">On</span>{% else %}<a href="/cameras/{{ c.id }}/edit">Turn on</a>{% endif %}</td>
 <td><span><a class="btn small secondary" href="/recordings/{{ f|urlencode }}">Days</a></span></td>
 {% else %}<td colspan="{{ 4 if renamed.any else 3 }}"><form method="post" action="/recordings/{{ f|urlencode }}/add" class="actions">{% include "_csrf.html" %}

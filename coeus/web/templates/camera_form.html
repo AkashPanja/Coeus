@@ -37,9 +37,12 @@
   <canvas id="pic" aria-hidden="true"></canvas><p class="muted" id="rlist" style="margin:0 0 10px"></p><button type="button" class="secondary small" id="redit">Draw and edit regions</button></div></div>{% endif %}
 
 <div class="step"><h2>Backup</h2><div>
-  <label><input type="checkbox" name="archive_enabled" {{ 'checked' if cam.archive_enabled }}> Back up every night to YouTube, as private videos</label>
+  <label><input type="checkbox" name="archive_enabled" {{ 'checked' if cam.archive_enabled }}> Back up every night to YouTube</label>
   {% if accounts %}<label for="yt_account_id">YouTube account</label><select name="yt_account_id" id="yt_account_id"><option value="">Choose one</option>{% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if a.id == cam.yt_account_id }}>{{ a.name }}{{ ', ' ~ a.channel_title if a.channel_title }}{{ ' (not connected)' if not a.connected }}</option>{% endfor %}</select>
   <div class="form-foot" style="margin-top:12px"><button type="button" class="small secondary" onclick="testAccount()">Test the account</button><a href="/youtube/new?next={{ here }}">Add another</a><span id="acct_out" class="muted" role="status"></span></div>
+  <fieldset class="pick"><legend>Who can watch new uploads</legend>
+  <label><input type="radio" name="yt_visibility" value="private" {{ 'checked' if not cam.yt_public }}><span>Only you<small>Private on YouTube.</small></span></label>
+  <label><input type="radio" name="yt_visibility" value="public" {{ 'checked' if cam.yt_public }}><span>Everyone<small>Public on YouTube. Coeus asks once more before it does this. Videos already uploaded stay as they are.</small></span></label></fieldset>
   <label for="tt">Video title <span class="hint">{camera} {date} {part} {parts} {start} {end}</span></label><input type="text" id="tt" name="yt_title_template" value="{{ cam.yt_title_template }}">
   {% if cam.yt_playlist_id %}<p class="hint"><a href="https://www.youtube.com/playlist?list={{ cam.yt_playlist_id }}" target="_blank" rel="noopener">Its playlist on YouTube</a></p>{% endif %}
   {% else %}<input type="hidden" name="yt_title_template" value="{{ cam.yt_title_template }}"><p class="hint" style="margin:0">This needs a YouTube account. <a href="/youtube/new?next={{ here }}">Add one</a>, now or later.</p>{% endif %}</div></div>

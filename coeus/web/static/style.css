@@ -114,7 +114,7 @@ form.inline{display:inline}
 .badge::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
 .badge.ok,.badge.done,.badge.online,.badge.face_known,.badge.opened{color:var(--ok)}
 .badge.failed,.badge.error,.badge.face_unknown,.badge.denied{color:var(--bad)}
-.badge.uploading,.badge.merging,.badge.merged,.badge.reconnecting,.badge.connecting,.badge.no_match,.badge.cooldown,.badge.busy{color:var(--warn)}
+.badge.uploading,.badge.merging,.badge.merged,.badge.reconnecting,.badge.connecting,.badge.no_match,.badge.cooldown,.badge.busy,.badge.public{color:var(--warn)}
 .badge.live{color:var(--ink)}.badge.live::before{background:var(--live)}
 
 /* ---- media ---- */
@@ -315,6 +315,7 @@ button.go-live.on::before{background:var(--live)}
 .step>h2{font-size:17px;margin:0!important;padding:4px 0 0!important;border:0!important}
 .step>div>label:first-child{margin-top:4px}
 .pick{display:grid;gap:8px}
+fieldset.pick{border:0;padding:0;margin:14px 0 0;min-width:0}.badge.public{margin-left:8px}.pick legend{padding:0;margin-bottom:8px;font-weight:500}
 .pick>label{margin:0;padding:12px 14px;background:var(--surface-2);border-radius:12px;font-weight:500;align-items:flex-start}
 .pick>label:has(input:checked){background:var(--signal-soft)}
 .pick small{display:block;color:var(--muted);font-weight:400;font-size:13.5px;margin-top:2px}

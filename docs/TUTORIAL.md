@@ -192,8 +192,9 @@ Anyone who knows an automation's address can start the check, so treat it like a
 
 ## 7. Back up to YouTube
 
-Every night Coeus joins the day before and uploads it to your own channel. The videos are always
-private, in one playlist per camera. The wall never needs them: it plays your own recordings.
+Every night Coeus joins the day before and uploads it to your own channel. The videos are private
+unless you make a camera public, and each camera gets its own private playlist. The wall never needs
+them: it plays your own recordings.
 
 You make your own Google Cloud project for this, once.
 
@@ -212,16 +213,23 @@ You make your own Google Cloud project for this, once.
    Allow everything it asks.
 7. Google then opens a page that doesn't load. That is expected too. Copy its whole address, which
    starts with `http://localhost:1/`, paste it into Coeus and press **Connect and test**.
-8. On each camera's page tick **Back up every night to YouTube, as private videos** and choose the
-   account.
+8. On each camera's page tick **Back up every night to YouTube** and choose the account.
 
 ![Adding a YouTube account, with the steps in Google](images/youtube.jpg)
 
 To back up a day now, open **Backup**, press **Days** next to the folder and then **Back up now**.
 **Queue** shows what is waiting and what failed.
 
+**To let everyone watch a camera's videos**, for example one that looks at the sky or your garden,
+open the camera's page, choose **Everyone** under **Who can watch new uploads** and save. Coeus says
+what that means and asks once more. It counts for new uploads, days waiting in the queue included.
+Videos already on YouTube stay as they are; change those in YouTube Studio. **Backup** marks public
+cameras. If YouTube keeps a video private anyway, **Queue** says so.
+
 Good to know:
 
+- Sound your cameras send as G.711, which video files on the web can't hold, is converted. The
+  picture is never re-encoded.
 - YouTube takes at most 12 hours per video, so a day becomes two or three parts.
 - By default Google gives a project 100 uploads and 10,000 units for everything else a day. What
   doesn't fit waits for the next day. Google's [quota page](https://developers.google.com/youtube/v3/determine_quota_cost)

@@ -155,7 +155,6 @@ def test_each_camera_gets_its_own_private_playlist(planned, db, settings, monkey
                         api.playlists.append(title) or f"PL{len(api.playlists)}")
     monkeypatch.setattr(yt, "add_to_playlist", lambda service, pl, vid: api.items.append((pl, vid)))
     cam = db.scalar(select(Camera))
-    cam.yt_privacy = "public"  # ignored: archives are always private
     db.commit()
     archive.run_worker(settings)
     db.expire_all()
@@ -363,3 +362,114 @@ def test_daily_run_uses_the_configured_time_zone(settings, db):
     from coeus.jobs.scheduler import build_scheduler
     trigger = build_scheduler(settings).get_job("archive-daily").trigger
     assert str(trigger.timezone) == "Asia/Dubai"
+
+
+# --- Who can watch the uploads ---------------------------------------------------------------
+
+class Tube:
+    """YouTube as Coeus sees it. `locks`: it keeps everything private whatever it is told."""
+    def __init__(self, monkeypatch, locks=False):
+        self.sent, self.now, self.resumed, self.locks = [], {}, [], locks
+        self.during = lambda: None
+        monkeypatch.setattr(yt, "build_service", lambda creds, cb=None: self)
+        monkeypatch.setattr(yt, "upload_video", self.upload)
+        monkeypatch.setattr(yt, "video_visibility", lambda s, vid: self.now[vid])
+        monkeypatch.setattr(yt, "make_private", lambda s, vid: self.now.update({vid: "private"}))
+        monkeypatch.setattr(archive, "add_to_camera_playlist", lambda *a: "PL")
+
+    def upload(self, service, path, title, desc, privacy, category, resume_uri, **kw):
+        self.sent.append(privacy)
+        self.resumed.append(resume_uri)
+        vid = f"v{len(self.sent)}"
+        self.now[vid] = "private" if self.locks else privacy
+        self.during()
+        return vid
+
+
+def _public(db, value=True):
+    db.scalar(select(Camera)).yt_public = value
+    db.commit()
+
+
+def _done(db, settings):
+    archive.run_worker(settings)
+    db.expire_all()
+    jobs = db.scalars(select(ArchiveJob).order_by(ArchiveJob.part)).all()
+    assert {j.status for j in jobs} == {"done"}
+    return jobs
+
+
+def test_uploads_are_private_unless_the_camera_is_public(planned, db, settings, monkeypatch):
+    tube = Tube(monkeypatch)
+    db.scalar(select(Camera)).yt_privacy = "public"  # left by the first version: never read
+    db.commit()
+    jobs = _done(db, settings)
+    assert tube.sent == ["private", "private"] and jobs[0].visibility == "private"
+    assert jobs[0].error == ""
+
+
+def test_public_camera_uploads_public_videos(planned, db, settings, monkeypatch):
+    tube = Tube(monkeypatch)
+    _public(db)
+    jobs = _done(db, settings)
+    assert tube.sent == ["public", "public"]
+    assert [(j.visibility, j.error) for j in jobs] == [("public", "")] * 2
+
+
+def test_says_so_when_youtube_keeps_a_video_private(planned, db, settings, monkeypatch):
+    Tube(monkeypatch, locks=True)
+    _public(db)
+    jobs = _done(db, settings)
+    assert jobs[0].visibility == "private" and "YouTube kept this video private" in jobs[0].error
+
+
+def test_a_folder_shared_with_a_private_camera_stays_private(planned, db, settings, monkeypatch):
+    _public(db)
+    db.add(Camera(name="Same folder", recording_folder="Front Door"))
+    db.commit()
+    assert not archive.is_public(db, "Front Door")
+    assert not archive.is_public(db, "No such folder")
+
+
+def test_switched_to_private_during_the_upload(planned, db, settings, monkeypatch):
+    from coeus.db import session_scope
+    tube = Tube(monkeypatch)
+    _public(db)
+
+    def switch():
+        with session_scope() as other:
+            other.scalar(select(Camera)).yt_public = False
+    tube.during = switch
+    jobs = _done(db, settings)
+    assert tube.sent == ["public", "private"] and set(tube.now.values()) == {"private"}
+    assert [j.visibility for j in jobs] == ["private", "private"]
+
+
+def test_owner_is_told_when_a_video_cannot_be_made_private(planned, db, settings, monkeypatch):
+    tube = Tube(monkeypatch)
+    _public(db)
+    mails = []
+    monkeypatch.setattr(archive.notify, "problem", lambda s, key, subject, body: mails.append(subject))
+
+    def refuse(service, vid):
+        raise RuntimeError("no")
+    monkeypatch.setattr(yt, "make_private", refuse)
+    tube.during = lambda: _public(db, False)
+    jobs = _done(db, settings)
+    assert jobs[0].visibility == "public" and "should be private" in jobs[0].error
+    assert len(mails) == 1 and "may be public" in mails[0]
+
+
+@pytest.mark.parametrize("was, public, resumed", [(True, False, ""), (False, True, ""),
+                                                  (True, True, "uri"), (False, False, "uri")])
+def test_a_half_done_upload_never_keeps_the_old_choice(planned, db, settings, monkeypatch, was,
+                                                       public, resumed):
+    tube = Tube(monkeypatch)
+    out = settings.work_dir / "half.mp4"
+    out.write_bytes(b"x")
+    job = planned[0]
+    job.status, job.output_path, job.upload_session_uri = "merged", str(out), "uri"
+    job.asked_public = was
+    _public(db, public)
+    assert archive.upload_job(settings, job.id) == "done"
+    assert tube.sent == ["public" if public else "private"] and tube.resumed == [resumed]

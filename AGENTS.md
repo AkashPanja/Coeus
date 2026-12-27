@@ -54,7 +54,9 @@ recorder and the live camera.
 * Run `pytest -q` before committing. Add tests next to the feature you change.
 * A changed table must still open an older database: `tests/test_upgrade.py`.
 * Never write to the recordings mount. It is read-only in production.
-* Uploads stay **private**. Do not add a public or unlisted option.
+* Uploads are **private** unless an admin confirmed "public" for that camera (`Camera.yt_public`, set
+  only by `/cameras/{id}/public`). Anything missing, unknown or shared with a private camera is
+  private. Always send YouTube a visibility: without one it makes a video public.
 * One camera is analysed live by default (`live.max_cameras`). Keep it that way.
 * Every POST needs the CSRF token. Only `/api/hooks/*` is exempt, because its token is the secret.
 * Secrets must never appear in full in pages or logs.

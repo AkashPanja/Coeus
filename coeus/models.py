@@ -66,6 +66,10 @@ class Camera(Base):
     archive_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     yt_title_template: Mapped[str] = mapped_column(
         String(256), default="{camera} — {date} (part {part}/{parts})")
+    # Whether new uploads are public. Only the confirmation page sets it (routes.py).
+    yt_public: Mapped[bool] = mapped_column(Boolean, default=False)
+    # From the first version, which ignored it. Never read: a value left in an old database
+    # must not make anything public.
     yt_privacy: Mapped[str] = mapped_column(String(16), default="private")
     yt_playlist_id: Mapped[str] = mapped_column(String(64), default="")
     # Playlist Coeus created for this camera, and the account it belongs to (a playlist
@@ -202,6 +206,8 @@ class ArchiveJob(Base):
     duration_s: Mapped[float] = mapped_column(Float, default=0.0)
     upload_session_uri: Mapped[str] = mapped_column(Text, default="")
     video_id: Mapped[str] = mapped_column(String(32), default="")
+    asked_public: Mapped[bool] = mapped_column(Boolean, default=False)  # how the upload began
+    visibility: Mapped[str] = mapped_column(String(16), default="")  # what YouTube says it is
     error: Mapped[str] = mapped_column(Text, default="")
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     # Failed tries in a row at the current step, and when the next one is due.

@@ -31,6 +31,7 @@ The pictures on this page show drawn sample footage.
   Made for a phone as much as for a desk.
 - **Backup to your own YouTube.** Every night the day before is joined into long videos, one set
   per camera, without losing quality, and uploaded to your channel as private.
+  A camera can be made public instead, after a warning.
 - **Works with or without Surveillance Station.** Coeus only reads its folders, or records RTSP
   cameras itself.
 - **Events and people.** Motion and faces in the regions you draw, matched on the device.

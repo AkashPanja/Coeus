@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 import threading
 import uuid
@@ -33,6 +34,7 @@ from coeus.web.common import flash, redirect, render
 from coeus.web.routes_regions import grab
 from coeus.youtube import uploader as yt
 
+log = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -156,7 +158,7 @@ def camera_form(request: Request, cam_id: int | None = None, folder: str = "", s
     cam = db.get(Camera, cam_id) if cam_id else Camera(name=folder, recording_folder=folder,
                                                        yt_title_template="{camera} — {date} "
                                                        "(part {part}/{parts})",
-                                                       yt_privacy="private", face_mode="local",
+                                                       face_mode="local",
                                                        detect_fps=5.0, cooldown_s=30,
                                                        onvif_port=80, rotate=0, source=(
                                                            "coeus" if source == "coeus"
@@ -176,6 +178,7 @@ async def camera_save(request: Request, user: User = Depends(admin_user),
     cam = db.get(Camera, int(cam_id)) if cam_id else Camera()
     if cam is None:
         raise HTTPException(404)
+    shows = (cam.source, cam.recording_folder, cam.rtsp_url if cam.source == "coeus" else "")
     for f in CAMERA_FIELDS:
         setattr(cam, f, str(form.get(f, "")).strip())
     if form.get("onvif_password"):
@@ -203,7 +206,13 @@ async def camera_save(request: Request, user: User = Depends(admin_user),
         own = settings_of(request).own_recordings_dir
         if not cam.recording_folder or not (own / cam.recording_folder).is_dir():
             cam.recording_folder = folder_name(cam.name)
-    cam.yt_privacy = "private"  # archives are always private
+    # This form can only make a camera private. Public needs the page that says what it means,
+    # again when the camera now shows something else.
+    wants_public = form.get("yt_visibility") == "public"
+    if not wants_public or shows != (cam.source, cam.recording_folder,
+                                     cam.rtsp_url if cam.source == "coeus" else ""):
+        cam.yt_public = False
+    ask_public = wants_public and not cam.yt_public
     if not cam_id:
         db.add(cam)
     switched = ""
@@ -230,11 +239,48 @@ async def camera_save(request: Request, user: User = Depends(admin_user),
     if problem:
         next_url = (f"/youtube/new?next=/cameras/{cam.id}/edit" if not accounts_of(db)
                     and "no YouTube account" in problem else f"/cameras/{cam.id}/edit")
+    elif ask_public:
+        next_url = f"/cameras/{cam.id}/public"
     db.commit()
     rt(request).sync_monitors()
-    flash(request, (problem or f"Saved camera {cam.name}.") + switched,
+    flash(request, (problem or f"Saved camera {cam.name}.") + (
+        " Its videos stay private." if ask_public and problem else "") + switched,
           "error" if problem else "ok")
     return redirect(next_url)
+
+
+@router.get("/cameras/{cam_id}/public")
+def camera_public(request: Request, cam_id: int, user: User = Depends(admin_user),
+                  db: Session = Depends(get_db, scope="function")):
+    """Says what public means before a camera's uploads become public."""
+    request.state.user = user
+    cam = db.get(Camera, cam_id)
+    if cam is None:
+        raise HTTPException(404)
+    if cam.yt_public:
+        return redirect(f"/cameras/{cam_id}/edit")
+    waiting = db.scalar(select(func.count()).select_from(ArchiveJob).where(
+        ArchiveJob.camera_folder == cam.recording_folder,
+        ArchiveJob.status.in_(("pending", "merging", "merged", "failed")))) \
+        if cam.recording_folder else 0
+    return render(request, "camera_public.html", cam=cam, waiting=waiting)
+
+
+@router.post("/cameras/{cam_id}/public")
+def camera_make_public(request: Request, cam_id: int, sure: str = Form(""),
+                       user: User = Depends(admin_user),
+                       db: Session = Depends(get_db, scope="function")):
+    cam = db.get(Camera, cam_id)
+    if cam is None:
+        raise HTTPException(404)
+    if sure != "on":
+        flash(request, "Tick the box to make this camera public.", "error")
+        return redirect(f"/cameras/{cam_id}/public")
+    cam.yt_public = True
+    db.commit()
+    log.info("%s made new uploads of %s public", user.username, cam.name)
+    flash(request, f"New uploads of {cam.name} are public from now on.")
+    return redirect("/recordings")
 
 
 @router.post("/cameras/{cam_id}/delete")
@@ -385,7 +431,8 @@ def jobs_page(request: Request, user: User = Depends(admin_user), db: Session = 
     jobs = db.scalars(select(ArchiveJob).order_by(ArchiveJob.day.desc(), ArchiveJob.camera_folder,
                                                   ArchiveJob.part).limit(300)).all()
     accounts = accounts_of(db)
-    return render(request, "jobs.html", jobs=jobs, accounts=accounts,
+    public = {f for f in {j.camera_folder for j in jobs} if archive.is_public(db, f)}
+    return render(request, "jobs.html", jobs=jobs, accounts=accounts, public=public,
                   quotas={a.id: archive.quota_state(db, a) for a in accounts})
 
 

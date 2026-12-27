@@ -23,9 +23,9 @@ def csrf(client, path="/login"):
     return re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
 
 
-def login(client, password="secret-pass"):
+def login(client, password="secret-pass", username="admin"):
     tok = csrf(client)
-    return client.post("/login", data={"username": "admin", "password": password,
+    return client.post("/login", data={"username": username, "password": password,
                                        "csrf_token": tok, "next": "/"}, follow_redirects=False)
 
 
@@ -257,3 +257,83 @@ def test_wrong_google_file_keeps_the_name(client):
     r = client.post("/youtube/new", data={"csrf_token": csrf(client, "/youtube/new"),
                                           "name": "Home & garden", "client_json": "not json"})
     assert "paste all of it" in r.text and 'value="Home &amp; garden"' in r.text
+
+
+def _cam(**changes):
+    from coeus.db import session_scope
+    from coeus.models import Camera
+    with session_scope() as db:
+        cam = db.query(Camera).one()
+        for k, v in changes.items():
+            setattr(cam, k, v)
+        return cam.yt_public
+
+
+def test_a_camera_becomes_public_only_after_the_warning(client):
+    login(client)
+    aid = add_account()
+    tok = csrf(client, "/cameras/new")
+    data = {"csrf_token": tok, **CAM, "yt_account_id": str(aid)}
+    client.post("/cameras/save", data=data)
+    assert _cam() is False                                   # private unless someone asks
+    data |= {"id": "1", "yt_visibility": "public"}
+    r = client.post("/cameras/save", data=data, follow_redirects=False)
+    assert r.headers["location"] == "/cameras/1/public" and _cam() is False
+    page = client.get("/cameras/1/public").text
+    assert "Anyone on the internet" in page
+    client.post("/cameras/1/public", data={"csrf_token": tok})  # box not ticked
+    assert _cam() is False
+    assert client.post("/cameras/1/public", data={"sure": "on"}).status_code == 403  # no CSRF
+    r = client.post("/cameras/1/public", data={"csrf_token": tok, "sure": "on"})
+    assert _cam() is True and "are public from now on" in r.text
+    for path in ("/recordings", "/cameras"):
+        assert 'badge public"' in client.get(path).text, path
+    r = client.post("/cameras/save", data=data, follow_redirects=False)  # other edits keep it
+    assert r.headers["location"] == "/cameras" and _cam() is True
+    client.post("/cameras/save", data={k: v for k, v in data.items() if k != "yt_visibility"})
+    assert _cam() is False                                   # nothing said: private
+    _cam(yt_public=True)
+    client.post("/cameras/save", data=data | {"yt_visibility": "private"})
+    assert _cam() is False and 'badge public"' not in client.get("/recordings").text
+
+
+def test_public_is_asked_again_when_the_camera_shows_something_else(client):
+    login(client)
+    aid = add_account()
+    tok = csrf(client, "/cameras/new")
+    data = {"csrf_token": tok, **CAM, "yt_account_id": str(aid), "yt_visibility": "public"}
+    client.post("/cameras/save", data=data)
+    client.post("/cameras/1/public", data={"csrf_token": tok, "sure": "on"})
+    r = client.post("/cameras/save", data=data | {"id": "1", "recording_folder": "Living Room"},
+                    follow_redirects=False)
+    assert r.headers["location"] == "/cameras/1/public" and _cam() is False
+
+
+def test_only_an_admin_makes_a_camera_public(client):
+    from coeus.db import session_scope
+    from coeus.models import Camera, User
+    from coeus.security import hash_password
+    login(client)
+    with session_scope() as db:
+        db.add(Camera(name="Front Door", recording_folder="Front Door"))
+        db.add(User(username="viewer", password_hash=hash_password("viewer-pass"), session_key="k", all_cameras=True))
+    tok = csrf(client, "/")
+    client.post("/logout", data={"csrf_token": tok})
+    login(client, "viewer-pass", username="viewer")
+    tok = csrf(client, "/")
+    assert client.get("/cameras/1/public").status_code == 403
+    r = client.post("/cameras/1/public", data={"csrf_token": tok, "sure": "on"})
+    assert r.status_code == 403 and _cam() is False
+
+
+def test_the_queue_shows_what_is_public(client):
+    from coeus.db import session_scope
+    from coeus.models import ArchiveJob, Camera
+    login(client)
+    with session_scope() as db:
+        db.add(Camera(name="Street", recording_folder="Street", yt_public=True))
+        db.add(ArchiveJob(camera_folder="Street", day="2025-05-15", status="done", video_id="v",
+                          visibility="public"))
+        db.add(ArchiveJob(camera_folder="Street", day="2025-05-16", status="pending"))
+    page = client.get("/jobs").text
+    assert page.count("Will be public") == 1 and page.count('badge public">Public') == 1

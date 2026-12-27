@@ -159,13 +159,17 @@ def upload_video(service, path: Path, title: str, description: str, privacy: str
                  on_session: Callable[[str], None] | None = None,
                  on_progress: Callable[[float], None] | None = None,
                  max_retries: int = 10) -> str:
-    """Upload with resumable chunks; returns the video id."""
+    """Upload with resumable chunks; returns the video id.
+
+    YouTube makes a video public when it isn't told otherwise, so it always is.
+    """
     from googleapiclient.errors import HttpError
     from googleapiclient.http import MediaFileUpload
 
     body = {
         "snippet": {"title": title, "description": description, "categoryId": category_id},
-        "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False},
+        "status": {"privacyStatus": "public" if privacy == "public" else "private",
+                   "selfDeclaredMadeForKids": False},
     }
     media = MediaFileUpload(str(path), chunksize=CHUNK_SIZE, resumable=True,
                             mimetype="video/mp4")
@@ -209,6 +213,17 @@ def upload_video(service, path: Path, title: str, description: str, privacy: str
     return response["id"]
 
 
+def video_visibility(service, video_id: str) -> str:
+    """public, unlisted or private, as YouTube has it now ("" if it doesn't say)."""
+    items = service.videos().list(part="status", id=video_id).execute().get("items") or [{}]
+    return str(items[0].get("status", {}).get("privacyStatus") or "")
+
+
+def make_private(service, video_id: str) -> None:
+    service.videos().update(part="status", body={"id": video_id, "status": {
+        "privacyStatus": "private", "selfDeclaredMadeForKids": False}}).execute()
+
+
 def add_to_playlist(service, playlist_id: str, video_id: str) -> None:
     service.playlistItems().insert(part="snippet", body={"snippet": {
         "playlistId": playlist_id,
@@ -250,7 +265,10 @@ def test_credentials(credentials_info: dict | None,
 
 
 def create_playlist(service, title: str, description: str = "") -> str:
-    """Create a private playlist and return its id (costs 50 quota units)."""
+    """Create a private playlist and return its id (costs 50 quota units).
+
+    It stays private for public cameras too: it also holds what was uploaded before.
+    """
     resp = service.playlists().insert(part="snippet,status", body={
         "snippet": {"title": title[:150], "description": description[:5000]},
         "status": {"privacyStatus": "private"}}).execute()

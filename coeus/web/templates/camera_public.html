@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% block title %}Make {{ cam.name }} public?{% endblock %}
+{% block content %}
+<div class="page-head"><div><div class="crumbs"><a href="/cameras/{{ cam.id }}/edit">{{ cam.name }}</a></div><h1>Make {{ cam.name }} public?</h1></div></div>
+<form method="post" action="/cameras/{{ cam.id }}/public" class="card">{% include "_csrf.html" %}
+  <p style="margin-top:0"><strong>Anyone on the internet can find and watch these videos, with their sound.</strong></p>
+  <ul>
+    <li>They show whoever passes the camera, and when people come and go. In many places you need a good reason, or their consent, to publish that.</li>
+    <li>The title and description give the camera's name, the date, the times and any gaps in the recording.</li>
+    <li>{% if waiting %}{{ waiting }} video{{ 's' if waiting != 1 }} already waiting in the queue will be public too.{% else %}It counts for every upload from now on.{% endif %} Videos already on YouTube stay as they are.</li>
+    <li>You can switch back at any time, but copies that others made stay out there.</li>
+  </ul>
+  <label><input type="checkbox" name="sure" required> I want everyone to be able to watch {{ cam.name }}</label>
+  <div class="form-foot"><button class="danger">Make it public</button><a class="btn secondary" href="/cameras">Keep it private</a></div>
+</form>
+{% endblock %}

@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %}YouTube accounts{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>YouTube accounts</h1><div class="sub">Each camera uploads to the account you choose for it. Videos are always private.</div></div><div class="actions"><a class="btn" href="/youtube/new">Add an account</a></div></div>
+<div class="page-head"><div><h1>YouTube accounts</h1><div class="sub">Each camera uploads to the account you choose for it. Videos are private, except for cameras you make public.</div></div><div class="actions"><a class="btn" href="/youtube/new">Add an account</a></div></div>
 {% include "_backup_nav.html" %}
 {% for a in accounts %}{% set q = quotas[a.id] %}
 <div class="card"><div class="auto"><h2>{{ a.name }}</h2>

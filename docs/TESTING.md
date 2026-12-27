@@ -47,7 +47,9 @@ The last line says `5 passed, 0 failed`.
    day. If it is off by hours, `TZ` is wrong.
 3. **Live.** Add the RTSP address, press Test the stream, open the wall and press Live.
 4. **YouTube.** Connect an account and back up one past day of one camera. The video is private, in
-   its camera's playlist, and its chapters match the clock. Back up the next day: same playlist.
+   its camera's playlist, and its chapters match the clock. Back up the next day: same playlist. It has the camera's sound.
+   Make a camera that shows nothing private public and back up a day: the video is public, **Queue**
+   says Public, and the playlist stays private.
 5. **Emails.** Enter your mail server and send a test email.
 6. **Automation.** Point it at a light first. Ring the bell in front of the camera: the light comes
    on, and the run shows your name. Let someone who isn't allowed try: nothing happens. Hold up a

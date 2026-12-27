@@ -47,7 +47,9 @@ on a camera's picture; the database calls it a zone.
   joined without re-encoding the picture; sound that MP4 can't hold (G.711 and the like) becomes AAC. YouTube takes at most 12 hours per video, so a day is split at file
   borders into parts of at most 11.9 hours. Gaps are listed in the description, with chapters.
 - A file still being written is left alone. A day is complete only when its last file is.
-- **Uploads are always private.** There is no public or unlisted choice.
+- **Uploads are private.** An admin can make one camera's new uploads public, on a page that says
+  what that means. YouTube is always told which, and Coeus reads back what it did. Playlists stay
+  private.
 - Any number of YouTube accounts, each on its own Google project or sharing one. Every camera with
   backup on names its account. Uploads resume after a break.
 - Google counts uploads per project, 100 a day. Waiting for the next day is not a failure.

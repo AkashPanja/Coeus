@@ -42,3 +42,29 @@ def test_authorization_url_has_pkce_and_offline():
                          "redirect_uris": ["http://localhost"]}}
     url, state, verifier = yt.start_authorization(cfg)
     assert "access_type=offline" in url and "code_challenge=" in url and verifier
+
+
+@pytest.mark.parametrize("asked, sent", [("public", "public"), ("private", "private"),
+                                         ("unlisted", "private"), ("", "private"), (None, "private")])
+def test_youtube_is_always_told_who_can_watch(tmp_path, asked, sent):
+    """It makes a video public when it isn't told."""
+    bodies = []
+
+    class Request:
+        resumable_uri = ""
+
+        def next_chunk(self):
+            return None, {"id": "v1"}
+
+    class Service:
+        def videos(self):
+            return self
+
+        def insert(self, part, body, media_body, notifySubscribers):
+            assert "status" in part
+            bodies.append(body)
+            return Request()
+    clip = tmp_path / "a.mp4"
+    clip.write_bytes(b"x")
+    assert yt.upload_video(Service(), clip, "t", "d", asked) == "v1"
+    assert bodies[0]["status"]["privacyStatus"] == sent

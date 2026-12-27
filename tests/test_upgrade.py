@@ -90,3 +90,4 @@ def test_old_logins_and_settings_still_work(upgraded):
         assert db.scalar(select(Rule)).zone_names == ["Doorstep"]
         assert db.scalar(select(Event)).person_name == "Alex"
         assert {j.status for j in db.scalars(select(ArchiveJob))} == {"done", "failed"}
+        assert not any(c.yt_public for c in db.scalars(select(Camera)))  # nothing goes public

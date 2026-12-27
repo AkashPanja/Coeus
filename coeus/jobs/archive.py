@@ -204,6 +204,38 @@ def _job_account(db: Session, job: ArchiveJob) -> tuple[Camera | None, YouTubeAc
     return cam, acct
 
 
+def is_public(db: Session, folder: str) -> bool:
+    """Whether new uploads of this folder are public: only if every camera using it says so."""
+    cams = db.scalars(select(Camera).where(Camera.recording_folder == folder)).all()
+    return bool(cams) and all(c.yt_public is True for c in cams)
+
+
+def _settle_visibility(service, folder: str, video_id: str, asked_public: bool) -> tuple[str, str]:
+    """(what YouTube says the video is, what the owner should know about it).
+
+    Someone may have switched the camera back to private during a long upload: then the video
+    is made private too.
+    """
+    with session_scope() as db:
+        public = asked_public and is_public(db, folder)
+    now = ""
+    try:
+        now = yt.video_visibility(service, video_id)
+        if not public and now != "private":
+            yt.make_private(service, video_id)
+            now = yt.video_visibility(service, video_id)
+    except Exception as err:  # noqa: BLE001 - the video is up; never fall into a new upload
+        log.warning("could not check who can see video %s: %s", video_id, err)
+    if public and now == "public":
+        return now, ""
+    if public:
+        return now, (f"YouTube kept this video {now}, although the camera is set to public" if now
+                     else "YouTube didn't say whether this video is public")
+    if now == "private" or (not now and not asked_public):
+        return now, ""
+    return now, "this video should be private: change it in YouTube Studio"
+
+
 def _set(job_id: int, **fields) -> None:
     with session_scope() as db:
         job = db.get(ArchiveJob, job_id)
@@ -300,7 +332,10 @@ def upload_job(settings: Settings, job_id: int) -> str:
                                 end=end.strftime("%H:%M") if end else "")
         desc = yt.build_description(camera_name, job.day, job.part, job.parts,
                                     mg.chapters(segs), gaps, mg.fmt_ts)
-        privacy = "private"  # archives are always private
+        public = is_public(db, job.camera_folder)
+        folder = job.camera_folder
+        if public != bool(job.asked_public):  # an upload begun the other way starts afresh
+            job.asked_public, job.upload_session_uri = public, ""
         cam_id = cam.id
         playlist = cam.yt_playlist_id if cam.yt_playlist_account_id == account_id else ""
         resume_uri, output = job.upload_session_uri, Path(job.output_path)
@@ -314,8 +349,15 @@ def upload_job(settings: Settings, job_id: int) -> str:
 
     try:
         service = yt.build_service(creds, save_creds)
-        video_id = yt.upload_video(service, output, title, desc, privacy, category, resume_uri,
+        video_id = yt.upload_video(service, output, title, desc,
+                                   "public" if public else "private", category, resume_uri,
                                    on_session=lambda uri: _set(job_id, upload_session_uri=uri))
+        visibility, seen = _settle_visibility(service, folder, video_id, public)
+        if "should be private" in seen:
+            notify.problem(settings, f"visibility:{job_id}", f"{what} may be public on YouTube",
+                           "The camera was switched to private while this video was uploading, and "
+                           "Coeus couldn't make the video private.\nOpen YouTube Studio and set it "
+                           "to private there.")
         note, quota_hit = "", False
         try:
             add_to_camera_playlist(service, cam_id, account_id, camera_name, playlist, video_id)
@@ -325,7 +367,8 @@ def upload_job(settings: Settings, job_id: int) -> str:
         except Exception as err:  # noqa: BLE001
             log.warning("playlist step failed: %s", err)
             note = f"uploaded, but adding to the playlist failed: {err}"[:500]
-        _set(job_id, status="done", video_id=video_id, upload_session_uri="", error=note,
+        _set(job_id, status="done", video_id=video_id, upload_session_uri="",
+             visibility=visibility, error="; ".join(filter(None, (seen, note))),
              failures=0, next_try_at=None)
         notify.solved(f"upload:{account_id}")
         with session_scope() as db:
