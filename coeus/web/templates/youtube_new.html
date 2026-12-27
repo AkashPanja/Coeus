@@ -20,8 +20,9 @@
 <h2 style="margin-top:28px">Your Google project</h2>
 <ol class="steps">
   <li>In <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">Google Cloud Console</a>, create a project and enable <b>YouTube Data API v3</b>.</li>
-  <li>Set up the OAuth consent screen and add the Google account that owns the channel as a test user. In “Testing” mode the sign-in expires after 7 days; publish the app to avoid that.</li>
-  <li>Under <b>Credentials → Create credentials → OAuth client ID</b>, choose type <b>Desktop app</b> and download the JSON.</li>
+  <li>Open <b>Google Auth Platform</b>, press <b>Get started</b>, enter any app name and your email, and choose <b>External</b>.</li>
+  <li>Under <b>Audience</b>, press <b>Publish app</b>. While it says “Testing”, the sign-in stops working after 7 days.</li>
+  <li>Under <b>Clients</b>, press <b>Create client</b>, choose <b>Desktop app</b>, and download the JSON right away: Google shows the whole secret only once.</li>
 </ol>
 <label for="cj1">Paste the downloaded file here</label><textarea id="cj1" name="client_json" rows="5" placeholder='{"installed":{"client_id":"…apps.googleusercontent.com","client_secret":"…"}}'></textarea>
 </div>

@@ -1,24 +1,99 @@
-# Coeus
+<h1 align="center">Coeus</h1>
 
-Watch your home cameras in one place, on your own hardware. Coeus runs in Docker on a Synology
-NAS or any small Linux machine.
+<p align="center">
+  Watch your home cameras in one place, on your own hardware,<br>
+  with a private backup of every day on your own YouTube channel.
+</p>
+
+<p align="center">
+  <a href="docs/TUTORIAL.md"><b>Step by step tutorial</b></a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="https://hub.docker.com/r/akashpanja/coeus">Docker Hub</a> ·
+  <a href="LICENSE">MIT licence</a>
+</p>
+
+![The camera wall: four cameras playing the same moment, with a calendar, a list of events and a timeline](docs/images/wall.jpg)
+
+Coeus is for people who already have cameras and a Synology NAS, or any small Linux machine that
+runs Docker. It plays what Surveillance Station records, or records the cameras itself. It is
+free, and there is no subscription.
+
+The pictures on this page show drawn sample footage.
+
+## What it does
+
+<table>
+<tr>
+<td width="280"><img src="docs/images/phone-wall.jpg" width="260" alt="The wall on a phone"></td>
+<td>
 
 - **Wall and timeline.** All cameras together, live or at any moment of the past, on one clock.
   Made for a phone as much as for a desk.
-- **Backup to your own YouTube.** Every night the day before is joined into one long video per
-  camera, without losing quality, and uploaded to your channel as private.
-- **Works with or without Surveillance Station.** Coeus reads the folders Surveillance Station
-  records into, or records RTSP cameras itself.
+- **Backup to your own YouTube.** Every night the day before is joined into long videos, one set
+  per camera, without losing quality, and uploaded to your channel as private.
+- **Works with or without Surveillance Station.** Coeus only reads its folders, or records RTSP
+  cameras itself.
 - **Events and people.** Motion and faces in the regions you draw, matched on the device.
 - **Automations.** A doorbell calls an address, Coeus looks at the camera, and if it knows the
   person in the region it calls your webhook or Home Assistant.
 - **Emails when a backup fails**, and before unsaved footage is about to be deleted.
 - **AI if you want it:** OpenAI, Claude, OpenRouter, Grok, or Ollama on your own machine. Off
   until you choose one.
+- **Users.** Viewers see only the cameras you choose and change nothing.
 
-## Install
+</td>
+</tr>
+</table>
 
-You need Docker with Compose.
+## Quick start
+
+On a Synology, follow the [tutorial](docs/TUTORIAL.md): it does all of this with the mouse in
+Container Manager.
+
+Anywhere else you need Docker with Compose. Make a folder, save this in it as `docker-compose.yml`
+and change the time zone and the two paths on the left of the colons:
+
+```yaml
+services:
+  coeus:
+    image: akashpanja/coeus:latest
+    container_name: coeus
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    environment:
+      TZ: Europe/Berlin
+      COEUS_SECRET_KEY: ${COEUS_SECRET_KEY:-}
+      COEUS_ADMIN_USER: ${COEUS_ADMIN_USER:-admin}
+      COEUS_ADMIN_PASSWORD: ${COEUS_ADMIN_PASSWORD:-}
+      COEUS_PUBLIC_URL: ${COEUS_PUBLIC_URL:-}
+    volumes:
+      - /volume1/surveillance:/recordings:ro
+      - /volume1/docker/coeus:/data
+```
+
+```bash
+docker compose up -d
+```
+
+Open `http://<address of the machine>:8765` and create your login. That account is the admin. Do
+this straight away: until a login exists, whoever opens the page first can create it. The page
+closes after 30 minutes; restart the container to open it again.
+
+The image runs on Intel and AMD (amd64) and on ARM (arm64).
+
+**Next:** [add your cameras](docs/TUTORIAL.md#3-choose-the-recordings-and-add-your-cameras),
+[back up to YouTube](docs/TUTORIAL.md#7-back-up-to-youtube) and
+[get an email when something fails](docs/TUTORIAL.md#8-get-an-email-when-a-backup-fails).
+
+## Updating
+
+Back up the data folder first. The database is upgraded on start and nothing in it is lost.
+
+- **Synology:** in Container Manager open Image, select `akashpanja/coeus`, then Action, Update.
+- **Anywhere else:** `docker compose pull`, then `docker compose up -d`.
+
+## Build it from source
 
 ```bash
 git clone https://github.com/AkashPanja/Coeus.git coeus
@@ -33,17 +108,12 @@ camera folders. Then start it:
 docker compose up -d --build
 ```
 
-Open `http://<address of the machine>:8765` and create your login. That account is the admin.
-Do this straight away: until a login exists, whoever opens the page first can create it. The page
-closes after 30 minutes; restart the container to open it again.
+To update, back up the data folder, then `git pull` and `docker compose up -d --build`.
 
-**On a Synology**, copy the folder to the NAS, edit `.env`, then in Container Manager choose
-Project, Create, pick the folder and build.
+<details>
+<summary>Updating a copy from before 27 December 2026</summary>
 
-**Updating:** back up the data folder, then `git pull` and `docker compose up -d --build`. The
-database is upgraded on start and nothing in it is lost.
-
-**Updating a copy from before 27 December 2026:** the history of this repository was rewritten that
+The history of this repository was rewritten that
 day, so `git pull` fails in an older copy. Start from a fresh one:
 
 1. Back up the data folder (`/volume1/docker/coeus` by default).
@@ -55,55 +125,7 @@ day, so `git pull` fails in an older copy. Start from a fresh one:
    filled one in; now it is empty unless you set it, and links to pictures in emails and webhooks need it.
 6. `docker compose up -d --build`. Your logins, cameras, people and settings are still there.
 
-## Set it up
-
-Everything below is done in the browser, in any order, whenever you want it.
-
-**Cameras.** Under Backup, Coeus lists the camera folders it finds. Add the ones you want. For a
-camera without Surveillance Station, choose Cameras, Add a camera, enter its RTSP address and
-pick "Let Coeus record it". If you don't know the address, Coeus can ask the camera over ONVIF.
-Live view needs the RTSP address too.
-
-**Regions.** Open a camera and draw where Coeus should look: drag a box, or tap corner by corner.
-Pinch or scroll to zoom. A region can also be set to be ignored, like a tree or a road.
-
-**YouTube.** Under Backup, YouTube, add an account. You make your own Google Cloud project once,
-and the page takes you through it. Videos are always private, one playlist per camera.
-
-- YouTube takes at most 12 hours per video, so a day becomes two or three parts.
-- Google allows 100 uploads a day per project. What doesn't fit waits for the next day.
-- While your Google project is in "Testing" mode, its sign-in expires after 7 days. Publish the
-  app in the Google console to avoid that.
-
-**Failure emails.** Settings, Failure emails. Coeus tries an upload 3 times and then writes to
-you with the video and the reason. It also writes when a YouTube sign-in stops working. With
-Gmail, use an app password.
-
-**People.** Add three to ten clear photos of each person.
-
-**Users.** Viewers watch cameras and events and change nothing. You choose which cameras each
-one sees.
-
-**AI.** Optional, for describing a snapshot or as a second opinion on a face. With OpenAI, Claude,
-OpenRouter or Grok, pictures from your cameras are sent to that company, and you pay for the use.
-With Ollama they stay on your network. Many cloud models refuse to say who a face belongs to, so
-use the match on the device for that.
-
-## Doorbell example
-
-1. In Coeus choose Automations, New automation. Pick "Its address is called", the camera, the
-   region in front of the door and the people. Save.
-2. Copy its address, and paste the Home Assistant example from the same page into your
-   configuration. The bell then calls Coeus.
-3. Under "Call this", enter the address of a Home Assistant webhook that opens the gate.
-
-When the bell rings, Coeus watches the region for up to 15 seconds. If it sees one of those
-people, it calls the webhook. If not, it does nothing. Every run is listed with its picture.
-
-> **A photo of a face can fool this.** There is no check that the face is a real one. Use it as a
-> convenience, not as a lock, and keep the lock you have.
-
-Anyone who knows an automation's address can start the check, so treat it like a password.
+</details>
 
 ## What it costs to run
 
@@ -138,7 +160,8 @@ The sample recordings are drawn, so you can try everything without a camera.
 [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) says what the app must do, and
 [docs/TESTING.md](docs/TESTING.md) how to check it.
 
-GitHub builds the Docker image and starts it on every push to the main branch. To have it uploaded
+GitHub builds the Docker image and starts it on every push to the main branch, except when only
+the README, AGENTS.md or `docs/` changed. To have it uploaded
 to your own Docker Hub account as `<username>/coeus`, add the repository secrets
 `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (an access token that can read and write).
 

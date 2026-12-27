@@ -6,6 +6,8 @@ name: Docker image
 on:
   push:
     branches: [ccr-26d76cd2-tnyw4t]
+    # None of these end up in the image, so changing only them builds nothing.
+    paths-ignore: ["docs/**", README.md, AGENTS.md]
   workflow_dispatch:
 
 permissions:
