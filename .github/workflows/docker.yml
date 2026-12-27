@@ -56,6 +56,17 @@ jobs:
             echo "::error::Docker Hub refused the login. The token is wrong for this username, cut short, deleted or expired."
             exit 1
           fi
+          # A read-only token signs in as well, so also ask for permission to upload.
+          code=$(printf 'user = "%s:%s"' "$user" "$token" | curl -sS --retry 3 -K - -o "$RUNNER_TEMP/hub.json" -w '%{http_code}' \
+            "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$user/coeus:pull,push")
+          if [ "$code" != 200 ]; then
+            why=$(jq -r '.details // .message // "no reason given"' "$RUNNER_TEMP/hub.json" 2>/dev/null || true)
+            rm -f "$RUNNER_TEMP/hub.json"
+            echo "::error::The login works, but this token can't upload. Docker Hub says: $why (HTTP $code). Make a new token with Read & Write."
+            exit 1
+          fi
+          rm -f "$RUNNER_TEMP/hub.json"
+          echo "The token may upload."
           if [ "$ON_MAIN" = true ]; then
             echo "upload=yes" >> "$GITHUB_OUTPUT"
           else
