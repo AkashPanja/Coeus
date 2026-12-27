@@ -23,8 +23,9 @@ on a camera's picture; the database calls it a zone.
 ## 2. Cameras and recordings
 
 - A camera is recorded by Surveillance Station, whose folder Coeus only reads, or by Coeus itself
-  from an RTSP address. Coeus copies the stream into 10-minute files and keeps them for a set number
-  of days.
+  from an RTSP address, without re-encoding, into 10-minute files.
+- A camera that Coeus records either keeps its recordings here or is **uploaded without a copy**
+  (`Camera.upload_only`, off by default), for homes without storage. See section 5.
 - Surveillance Station layout: `<camera>/<YYYYMMDD>AM|PM/<camera>-<YYYYMMDD>-<HHMMSS>-<epoch
   ms>-<n>.mp4`. Folders that start with `@`, and folders without such files, are not cameras.
 - The library picker finds the folder that holds the camera folders inside the mounted path, and
@@ -38,7 +39,8 @@ on a camera's picture; the database calls it a zone.
 - Live view is HLS made by ffmpeg, started when someone watches and stopped soon after they leave.
 - The timeline shows what was recorded for each camera and where events are. Drag to move, pinch or
   scroll to zoom, jump by 10 seconds or by event, 0.5× to 8×, and pick a day from a calendar.
-- Playback always uses the local recordings. YouTube is the backup and is never played here.
+- Playback plays only what is in the recordings folders and still there. YouTube is the backup and is
+  never played here. Where a camera keeps no copy, the wall says "No longer kept here".
 - On a phone the picture is on top, and the timeline and controls are within reach of the thumb.
 
 ## 4. Backup to YouTube
@@ -53,12 +55,37 @@ on a camera's picture; the database calls it a zone.
 - Any number of YouTube accounts, each on its own Google project or sharing one. Every camera with
   backup on names its account. Uploads resume after a break.
 - Google counts uploads per project, 100 a day. Waiting for the next day is not a failure.
-- **Failures.** An upload is tried 3 times, further apart each time. Then the user gets one email
-  with the camera, day, part and reason. A YouTube sign-in that stops working sends one email. So
-  does footage that will be deleted soon and is not backed up. The same problem is mailed at most
-  once a day. Mail goes out over SMTP; Coeus reads no mail.
+- **Progress.** The queue shows joining and uploading in percent, each on its own, with the time left,
+  without a reload. It shows the size of the recorded picture and says that YouTube plays a low
+  quality until its HD version is ready.
+- **Tries.** An upload is tried 3 times, 10 minutes apart and longer each time. The number, the wait
+  and what happens afterwards (again every few hours, or stop) are settings. One video or all failed
+  ones can be tried again by hand.
+- **Titles.** A name, a prefix, a date format and an order of words, for all cameras and for each one,
+  with a preview. Two videos never get the same title: Coeus adds the date, part or a number when the
+  format leaves them equal. Titles keep YouTube's rules: 100 characters, no `<` or `>`.
+- **Emails.** After the last try the user gets one email with the camera, day, part and reason. A
+  YouTube sign-in that stops working sends one email. So does footage that will be deleted soon and is
+  not backed up. The same problem is mailed at most once a day. Mail goes out over SMTP; Coeus reads no mail.
 
-## 5. Regions, motion and people
+## 5. Deleting, and cameras that keep no copy
+
+- **Coeus deletes only files it recorded itself**, inside its own data folder. The mounted recordings
+  are never touched, and neither are videos on YouTube.
+- **Old recordings.** By default they go once YouTube has them, and not before 7 days. Settings can
+  change the days, delete by age alone, or never delete. Cameras without backup go by age.
+- **"Has them"** means that YouTube says it has finished processing the video. A sent file is not
+  enough. If YouTube rejects or loses the video, the files stay, the upload is tried again or marked as
+  failed, and the owner is told.
+- **Without a copy.** A video is uploaded every 3 hours (a setting). With many cameras Coeus makes the
+  videos longer by itself, so that all of them stay within 100 uploads a day. The files are deleted as
+  soon as YouTube has the video.
+- What waits for YouTube may use 50 GB (a setting). Backup shows how much it uses. Coeus writes an email
+  when uploads fall behind. When the room is full it stops recording and says so, and never deletes
+  footage that isn't uploaded.
+- A restart at any point loses no file, and an upload that was cut off carries on where it stopped.
+
+## 6. Regions, motion and people
 
 - Several named regions per camera, each a polygon in fractions of the picture as the camera sends
   it, so it fits any resolution. A region is watched or ignored. With none, the whole picture counts.
@@ -72,7 +99,7 @@ on a camera's picture; the database calls it a zone.
 - Events keep a picture, the camera, region, time, and the person if known. They are deleted after a
   set number of days.
 
-## 6. Automations
+## 7. Automations
 
 - **An automation** has a name, a trigger, a camera, a region, allowed people and one thing to call.
   - Trigger: its own secret address is called, or a person walks into the region, or both.
@@ -92,7 +119,7 @@ on a camera's picture; the database calls it a zone.
   one or more calls or an AI description. Texts can hold `{person}`, `{camera}`, `{zone}`, `{time}`,
   `{description}`, `{snapshot_url}` and `{event_id}`.
 
-## 7. AI
+## 8. AI
 
 - Off until an admin picks OpenAI, Claude, OpenRouter, Grok, Ollama, or another service that speaks
   OpenAI's protocol. Each keeps its own key, model and address.
@@ -100,12 +127,15 @@ on a camera's picture; the database calls it a zone.
 - The page says which choices send pictures to a company, and that Ollama keeps them at home.
 - A limit per hour caps the number of questions.
 
-## 8. Everywhere
+## 9. Everywhere
 
 - Every screen works at phone width with a finger, and on a desktop with mouse and keyboard.
 - Secrets are never shown in full in pages or logs.
 - The recordings mount is read-only. Everything Coeus writes is in its data folder.
 - A restart loses no queued backup.
+- Settings and Backup, System show the running version. Once a day Coeus looks on Docker Hub for a
+  newer one and says so in both places. It sends nothing about the installation, never updates
+  itself, and the look can be switched off.
 - `/healthz` answers the Docker health check.
 
 ## Not there yet

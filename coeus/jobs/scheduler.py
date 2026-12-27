@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from coeus import settings_store as ss
+from coeus import updates
 from coeus.config import Settings
 from coeus.db import session_scope
-from coeus.jobs import archive
+from coeus.jobs import archive, keep
 
 log = logging.getLogger(__name__)
 
@@ -32,8 +34,12 @@ def build_scheduler(settings: Settings) -> BackgroundScheduler:
     sched.add_job(archive.check_backup, CronTrigger(hour=9, minute=0,
                                                     timezone=settings.timezone),
                   args=[settings], id="backup-check", replace_existing=True)
-    sched.add_job(archive.clean_own_recordings, "interval", hours=1, args=[settings],
+    sched.add_job(keep.clean_own_recordings, "interval", hours=1, args=[settings],
                   id="own-recordings", replace_existing=True)
+    sched.add_job(keep.cycle, "interval", minutes=5, args=[settings], id="keep-cycle",
+                  replace_existing=True, max_instances=1, coalesce=True)
+    sched.add_job(updates.look, "interval", hours=24, id="updates", replace_existing=True,
+                  next_run_time=datetime.now(sched.timezone) + timedelta(minutes=1))
     sched.add_job(archive.cleanup_events, CronTrigger(hour=4, minute=10,
                                                       timezone=settings.timezone), args=[settings],
                   id="events-cleanup", replace_existing=True)

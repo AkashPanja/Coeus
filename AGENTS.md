@@ -39,7 +39,9 @@ recorder and the live camera.
 | `coeus/settings_store.py` | Settings kept in the database, with defaults |
 | `coeus/recordings/` | Surveillance Station folders (`synology.py`), folder picker (`library.py`), clips for the timeline (`clips.py`), join that copies the video and converts sound MP4 can't hold (`merge.py`) |
 | `coeus/recorder.py`, `coeus/live.py` | Record cameras without Surveillance Station; HLS live view |
-| `coeus/jobs/`, `coeus/youtube/uploader.py` | Backup queue, quota per Google project, retries; sign-in and upload |
+| `coeus/jobs/archive.py`, `coeus/youtube/uploader.py` | Backup queue, quota per Google project, retries, progress; sign-in and upload |
+| `coeus/jobs/keep.py` | Deleting Coeus's own recordings, asking YouTube whether it has a video, cameras without a local copy |
+| `coeus/youtube/names.py`, `coeus/updates.py` | Video titles; the daily look for a newer version |
 | `coeus/notify.py` | Failure emails |
 | `coeus/vision/` | Motion, regions, faces (YuNet, SFace), people (NanoDet), ONVIF, live monitor |
 | `coeus/automations.py` | One run: watch the region, find who it is, decide, call |
@@ -54,6 +56,9 @@ recorder and the live camera.
 * Run `pytest -q` before committing. Add tests next to the feature you change.
 * A changed table must still open an older database: `tests/test_upgrade.py`.
 * Never write to the recordings mount. It is read-only in production.
+* Only `keep._delete_own` deletes recordings, and only files Coeus made in its own data folder. A file
+  that waits for YouTube goes only when its job is `confirmed == "yes"`. Nothing deletes videos on
+  YouTube.
 * Uploads are **private** unless an admin confirmed "public" for that camera (`Camera.yt_public`, set
   only by `/cameras/{id}/public`). Anything missing, unknown or shared with a private camera is
   private. Always send YouTube a visibility: without one it makes a video public.

@@ -1,0 +1,10 @@
+<datalist id="dates">{% for f, example in date_choices %}<option value="{{ f }}">{{ example }}</option>{% endfor %}</datalist>
+<p class="title-preview" role="status" aria-live="polite"><span class="muted">Yesterday's first video would be called</span><strong></strong><small class="hint"></small></p>
+<script>
+(()=>{const box=document.currentScript.closest('[data-title-preview]'),out=box.querySelector('.title-preview'),name=out.querySelector('strong'),note=out.querySelector('small'),form=box.closest('form');let timer,last=0;
+const show=async()=>{const q=new URLSearchParams();box.querySelectorAll('[data-t]').forEach(i=>q.set(i.dataset.t,i.value));
+ if('general' in box.dataset)q.set('general','1');else{q.set('camera',form.elements.name.value);q.set('camera_id',form.elements.id.value||0)}
+ const n=++last;let j;try{const r=await fetch('/api/title-preview?'+q);if(!r.ok)return;j=await r.json()}catch{return}
+ if(n!==last)return;out.classList.toggle('bad',!j.ok);name.textContent=j.ok?j.title:'';note.textContent=j.ok?(j.added?`Coeus added “${j.added}”, so that no two videos have the same title. `:'')+`${j.length} of 100 characters`:j.problem};
+form.addEventListener('input',e=>{if(e.target.dataset.t||e.target.name==='name'){clearTimeout(timer);timer=setTimeout(show,250)}});show()})();
+</script>

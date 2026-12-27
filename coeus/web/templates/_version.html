@@ -1,0 +1,1 @@
+Version <strong>{{ version[0] or 'built from source' }}</strong>{% if version[1] %}, built {{ version[1]|localtime('%d %b %Y, %H:%M') }}{% endif %}{% if newer %}. <span class="badge public">Version {{ newer }} is out</span> <a href="https://github.com/AkashPanja/Coeus/blob/HEAD/docs/TUTORIAL.md#11-update-coeus" target="_blank" rel="noopener">How to update</a>{% endif %}

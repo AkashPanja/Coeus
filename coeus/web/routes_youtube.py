@@ -210,6 +210,8 @@ def account_delete(request: Request, aid: int, user: User = Depends(admin_user),
             cam.yt_account_id = None
             cam.archive_enabled = False
         db.delete(acct)
+        db.commit()
+        request.app.state.runtime.sync_monitors()  # cameras without a local copy stop
         msg = f"Removed {acct.name}"
         if affected:
             msg += (f". {', '.join(c.name for c in affected)} won't be backed up until you choose "

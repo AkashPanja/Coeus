@@ -115,6 +115,7 @@ function sync(t) {                                    // put one tile on the clo
     if (!loaded) return say(t, 'Loading…');
     if (clip) return say(t, 'This browser can’t play this recording');
     if (!t.cam.recorded) return say(t, 'Not recorded');
+    if (t.cam.passing && S.T < now() - 900) return say(t, 'No longer kept here', next && !S.drag ? [`Go to ${local(next[1]).hm}`, () => seek(next[1])] : null);
     return say(t, S.T > now() - 900 ? 'Not ready yet' : 'No recording', next && !S.drag ? [`Go to ${local(next[1]).hm}`, () => seek(next[1])] : null);
   }
   say(t, '');

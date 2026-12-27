@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -18,6 +19,8 @@ from coeus.config import Settings
 
 log = logging.getLogger(__name__)
 CLIP_SECONDS = 600
+SPARE_BYTES = 2 * 10 ** 9  # always left free on the disk
+LOOK_EVERY = 30  # seconds between looks at the space that is left
 
 
 def folder_name(camera_name: str) -> str:
@@ -30,6 +33,23 @@ class RecordConfig:
     id: int
     folder: str
     url: str
+    # For a camera without a local copy: the folders that share the space, and how much it is.
+    shares: tuple[str, ...] = ()
+    max_bytes: int = 0
+    hours: int = 3  # length of one uploaded video
+
+
+def space_used(folders: list[Path], hours: int) -> tuple[int, int]:
+    """(bytes of all clips, bytes to keep free so that one part can still be joined)."""
+    total = biggest = 0
+    for folder in folders:
+        for p in folder.glob("*.mp4"):
+            try:
+                size = p.stat().st_size
+            except OSError:  # deleted meanwhile
+                continue
+            total, biggest = total + size, max(biggest, size)
+    return total, max(SPARE_BYTES, int(biggest * hours * 3600 / CLIP_SECONDS * 1.2))
 
 
 def ffmpeg_command(ffmpeg: str, url: str, folder: Path, clip_seconds: int = CLIP_SECONDS
@@ -46,6 +66,9 @@ def ffmpeg_command(ffmpeg: str, url: str, folder: Path, clip_seconds: int = CLIP
                   str(folder.parent).replace("%", "%%") + f"/{name}/{name}-%Y%m%d-%H%M%S-%s-1.mp4"]
 
 
+NO_ROOM = "waiting for uploads: the space for footage that isn't uploaded yet is full"
+
+
 class Recorder(threading.Thread):
     def __init__(self, cfg: RecordConfig, settings: Settings):
         super().__init__(daemon=True, name=f"rec-{cfg.id}")
@@ -56,19 +79,43 @@ class Recorder(threading.Thread):
         self._halt = threading.Event()
         self._proc: subprocess.Popen | None = None
 
+    def full(self) -> bool:
+        """Whether a camera without a local copy has to wait for uploads to make room."""
+        if not self.cfg.max_bytes:
+            return False
+        root = self.settings.own_recordings_dir
+        used, spare = space_used([root / f for f in self.cfg.shares], self.cfg.hours)
+        return used >= self.cfg.max_bytes or shutil.disk_usage(
+            self.settings.data_dir).free < spare
+
     def run(self) -> None:
         folder = self.settings.own_recordings_dir / self.cfg.folder
         folder.mkdir(parents=True, exist_ok=True)
         cmd = ffmpeg_command(self.settings.ffmpeg, self.cfg.url, folder)
         wait = 5
         while not self._halt.is_set():
+            if self.full():
+                if self.ok_since or not self.error:
+                    self.ok_since, self.down_since = 0.0, time.time()
+                    log.warning("recording of %s waits for room", self.cfg.folder)
+                self.error = NO_ROOM
+                self._halt.wait(LOOK_EVERY)
+                continue
             started = time.time()
             self._proc = subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True,
                                           env={**os.environ, "TZ": self.settings.timezone})
-            self.ok_since = started
-            _, err = self._proc.communicate()
+            self.ok_since, self.error = started, ""
+            while True:
+                try:
+                    _, err = self._proc.communicate(timeout=LOOK_EVERY)
+                    break
+                except subprocess.TimeoutExpired:
+                    if self.full():
+                        self._proc.terminate()  # ffmpeg finishes the current file
             if self._halt.is_set():
                 break
+            if self.full():
+                continue
             # The address can hold the camera's password: keep it out of messages and logs.
             self.error = (err or "the camera closed the connection").replace(
                 self.cfg.url, "the camera").strip()[-300:]
@@ -106,16 +153,3 @@ class RecorderManager:
             for rec in self.recorders.values():
                 rec.stop()
             self.recorders.clear()
-
-
-def delete_old(folder: Path, keep_days: int, backed_up, now: float | None = None) -> int:
-    """Delete clips older than keep_days. `backed_up(day)` guards days still to be uploaded."""
-    from coeus.recordings.synology import parse_segment_name
-    now, n = now or time.time(), 0
-    for path in folder.glob("*.mp4"):
-        info = parse_segment_name(path.name)
-        if info and now - info["utc_start"].timestamp() > keep_days * 86400 \
-                and backed_up(info["local_start"].date()):
-            path.unlink(missing_ok=True)
-            n += 1
-    return n

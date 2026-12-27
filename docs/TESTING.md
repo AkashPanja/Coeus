@@ -35,6 +35,9 @@ The last line says `5 passed, 0 failed`.
 | Automations | Call its address with a wrong token; make a new address | 404; the old address stops working |
 | Automations | Delete its region | It says it stopped and asks for another region |
 | People | Upload a photo with no face, or with two | It says what is wrong with it |
+| Queue | Back up a day | Joining, then uploading, move in percent without a reload |
+| Settings, Video titles | Take `{date}` out of the order of words | The preview adds something, so that titles stay unique |
+| Camera | Choose "Record, upload and keep no copy here" without a YouTube account | It asks for an account |
 | Settings | Enter a key, save, reload | The key is masked |
 | Events | Choose a kind, a camera, a day | The list narrows; "Every camera" brings all back |
 | Wall | From live: Pause, Live, Back 10 seconds | The picture freezes, carries on, then the newest recording plays |
@@ -50,6 +53,10 @@ The last line says `5 passed, 0 failed`.
    its camera's playlist, and its chapters match the clock. Back up the next day: same playlist. It has the camera's sound.
    Make a camera that shows nothing private public and back up a day: the video is public, **Queue**
    says Public, and the playlist stays private.
+   **Without a copy.** Let Coeus record one camera with "Record, upload and keep no copy here" for a
+   few hours. The video is on YouTube, its files in the data folder are gone only after **Queue** says
+   "Backed up", and Surveillance Station's folder is unchanged. Unplug the internet for an hour: the
+   recording goes on and uploads later.
 5. **Emails.** Enter your mail server and send a test email.
 6. **Automation.** Point it at a light first. Ring the bell in front of the camera: the light comes
    on, and the run shows your name. Let someone who isn't allowed try: nothing happens. Hold up a

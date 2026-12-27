@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from coeus.db import session_scope
 from coeus.live import LiveManager
 from coeus.models import Camera, Event, User
-from coeus.recorder import RecordConfig, Recorder, delete_old
+from coeus.recorder import RecordConfig, Recorder
 from coeus.recordings.merge import probe_sound
 from tests.conftest import HAS_FFMPEG, make_segment
 from tests.test_users import add_user, sign_in
@@ -124,19 +124,6 @@ def test_recorder_writes_files_the_timeline_reads(settings, tmp_path):
     assert files and any((s := probe_sound(f)) and s.codec == "aac" for f in files)
     today = datetime.now(ZoneInfo(settings.timezone)).date()
     assert today in set(days_on_disk(settings.own_recordings_dir, "Porch"))
-
-
-def test_old_own_recordings_go_unless_not_backed_up(settings, tmp_path):
-    folder = tmp_path / "Porch"
-    folder.mkdir()
-    now = datetime(2025, 5, 20, 12, tzinfo=DUBAI)
-    files = {}
-    for day in (1, 2, 19):
-        at = datetime(2025, 5, day, 9, 0)
-        files[day] = folder / f"Porch-{at:%Y%m%d-%H%M%S}-{int(at.replace(tzinfo=DUBAI).timestamp())}-1.mp4"
-        files[day].write_bytes(b"x")
-    assert delete_old(folder, 7, lambda d: d != date(2025, 5, 2), now.timestamp()) == 1
-    assert [f.exists() for f in files.values()] == [False, True, True]
 
 
 # --- First run -----------------------------------------------------------------------

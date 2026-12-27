@@ -350,3 +350,124 @@ def test_shows_which_version_runs(client, monkeypatch):
     page = client.get("/system").text
     assert "abc1234" in page and "27 Dec 2026, " in page
     assert text() == "abc1234, built 2026-12-27 14:00 UTC"
+
+
+def test_a_camera_that_keeps_no_copy(client):
+    login(client)
+    tok = csrf(client, "/cameras/new")
+    data = {"csrf_token": tok, **CAM, "source": "upload", "rtsp_url": "rtsp://192.0.2.1/s",
+            "recording_folder": ""}
+    data.pop("archive_enabled")
+    r = client.post("/cameras/save", data=data)
+    assert "starts recording this camera once it has one" in r.text  # no account yet
+    aid = add_account()
+    client.post("/cameras/save", data=data | {"id": "1", "yt_account_id": str(aid)})
+    from coeus.db import session_scope
+    from coeus.models import ArchiveJob, Camera
+    with session_scope() as db:
+        cam = db.query(Camera).one()
+        assert (cam.source, cam.upload_only, cam.archive_enabled) == ("coeus", True, True)
+        db.add(ArchiveJob(camera_folder=cam.recording_folder, day="2025-05-16", status="done",
+                          video_id="v", confirmed="yes", cleaned=True))
+    page = client.get("/recordings").text
+    assert "Waiting for YouTube" in page and "no copy here" in page
+    days = client.get(f"/recordings/{CAM['name']}").text
+    assert "No longer kept here" in days and "Backed up" in days and "Back up now" not in days
+    assert "files here are deleted" in client.get("/jobs").text
+    assert '"passing": true' in client.get("/").text
+    client.post("/cameras/save", data=data | {"id": "1", "source": "folder"})
+    with session_scope() as db:
+        assert not db.query(Camera).one().upload_only
+
+
+def test_title_preview(client):
+    login(client)
+    get = lambda **q: client.get("/api/title-preview", params=q).json()  # noqa: E731
+    j = get(camera="Porch", name="Sky", prefix="[Home]", date_format="DD MMM YYYY")
+    assert j["ok"] and j["title"].startswith("[Home] Sky — ") and j["added"] == ""
+    j = get(camera="Porch", pattern="Nice view")
+    assert j["title"].startswith("Nice view · ") and j["title"].endswith(j["added"])
+    assert "doesn't know" in get(pattern="{colour}")["problem"]
+    assert get(general="1", pattern="{camera} {date} {part}", date_format="YYYY-MM-DD",
+               prefix="Hi")["title"].startswith("Hi Front Door 2")
+
+
+def test_title_choices_are_checked_and_saved(client):
+    from coeus import settings_store as ss
+    from coeus.db import session_scope
+    from coeus.models import Camera
+    login(client)
+    tok = csrf(client, "/settings")
+    r = client.post("/settings", data={"csrf_token": tok, "names__pattern": "{nope}"})
+    assert "can&#39;t be used" in r.text
+    client.post("/settings", data={"csrf_token": tok, "names__prefix": "Home",
+                                   "archive__max_tries": "99", "recorder__delete_rule": "age"})
+    r = client.post("/settings", data={"csrf_token": tok, "recorder__delete_rule": "all"})
+    assert "Invalid value" in r.text
+    with session_scope() as db:
+        assert ss.get(db, "names.prefix") == "Home" and "{camera}" in ss.get(db, "names.pattern")
+        assert ss.get(db, "archive.max_tries") == 20 and ss.get(db, "recorder.delete_rule") == "age"
+    r = client.post("/cameras/save", data={"csrf_token": tok, **CAM, "yt_prefix": "<"})
+    assert "title can&#39;t be used" in r.text
+    with session_scope() as db:
+        assert db.query(Camera).count() == 0
+
+
+def test_the_queue_moves_without_a_reload(client, monkeypatch):
+    from coeus.db import session_scope
+    from coeus.jobs import archive
+    from coeus.models import ArchiveJob
+    login(client)
+    assert client.get("/api/jobs").json()["progress"] == {}
+    with session_scope() as db:
+        db.add(ArchiveJob(camera_folder="Street", day="2025-05-16", status="uploading"))
+        db.add(ArchiveJob(camera_folder="Street", day="2025-05-17", status="pending", failures=2,
+                          error="try 2 failed: x"))
+        db.add(ArchiveJob(camera_folder="Street", day="2025-05-18", status="failed"))
+    monkeypatch.setattr(archive, "PROGRESS", {1: {"step": "uploading", "pct": 43.2, "left": 600}})
+    page = client.get("/jobs").text
+    assert 'data-job="1"' in page and "43%" in page and page.count(">Try again<") == 2
+    state = client.get("/api/jobs").json()
+    assert state["progress"]["1"]["pct"] == 43.2 and state["state"] in page
+    monkeypatch.setattr(archive, "run_worker", lambda s: None)
+    client.post("/jobs/retry-failed", data={"csrf_token": csrf(client, "/jobs")})
+    assert client.get("/api/jobs").json()["state"] != state["state"]
+    with session_scope() as db:
+        assert [(j.status, j.failures) for j in db.query(ArchiveJob).order_by(ArchiveJob.id)] == [
+            ("uploading", 0), ("pending", 0), ("pending", 0)]
+
+
+def test_newer_version(client, monkeypatch):
+    import httpx
+
+    from coeus import updates
+    from coeus.db import session_scope
+    login(client)
+    asked = []
+    tags = [{"name": "latest", "digest": "b"}, {"name": "bbbbbbb", "digest": "b"},
+            {"name": "aaaaaaa", "digest": "a"}]
+
+    def answer(url, **kw):
+        asked.append(url)
+        return httpx.Response(200, json={"results": tags}, request=httpx.Request("GET", url))
+    monkeypatch.setattr(httpx, "get", answer)
+    monkeypatch.delenv("COEUS_VERSION", raising=False)
+    updates.look()
+    assert asked == []                                # built from source: nothing to compare
+    monkeypatch.setenv("COEUS_VERSION", "aaaaaaa")
+    updates.look()
+    for path in ("/system", "/settings"):
+        assert "Version bbbbbbb is out" in client.get(path).text
+    monkeypatch.setenv("COEUS_VERSION", "bbbbbbb")    # updated: the old answer is void
+    assert "is out" not in client.get("/system").text
+    updates.look()
+    assert "is out" not in client.get("/system").text
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: (_ for _ in ()).throw(OSError("offline")))
+    updates.look()                                    # no internet is no problem
+    client.post("/settings", data={"csrf_token": csrf(client, "/settings")})  # box not ticked
+    monkeypatch.setattr(httpx, "get", answer)
+    asked.clear()
+    updates.look()
+    assert asked == []
+    with session_scope() as db:
+        assert updates.newer(db) == ""

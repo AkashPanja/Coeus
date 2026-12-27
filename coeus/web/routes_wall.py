@@ -43,7 +43,8 @@ def wall(request: Request, user: User = Depends(current_user), db: Session = DB)
         "tz": settings.timezone, "now": time.time(),
         "cameras": [{"id": c.id, "name": c.name, "rotate": c.rotate or 0,
                      "live": bool(c.rtsp_url or c.sub_rtsp_url),
-                     "recorded": bool(c.recording_folder)} for c in cams]})
+                     "recorded": bool(c.recording_folder),
+                     "passing": bool(c.upload_only)} for c in cams]})
 
 
 @router.get("/api/days")

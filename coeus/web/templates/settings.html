@@ -1,14 +1,13 @@
 {% extends "base.html" %}{% block title %}Settings{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>Settings</h1></div></div>
-<nav class="subnav" aria-label="Sections">{% for h, t in [('backup', 'Backup'), ('mail', 'Failure emails'), ('ai', 'AI'), ('ha', 'Home Assistant'), ('watching', 'Watching')] %}<a href="#{{ h }}">{{ t }}</a>{% endfor %}</nav>
+<div class="page-head"><div><h1>Settings</h1><div class="sub">{% include "_version.html" %}</div></div></div>
+<nav class="subnav" aria-label="Sections">{% for h, t in [('backup', 'Backup'), ('own', 'What Coeus records'), ('names', 'Video titles'), ('tries', 'Tries'), ('mail', 'Failure emails'), ('ai', 'AI'), ('ha', 'Home Assistant'), ('watching', 'Watching')] %}<a href="#{{ h }}">{{ t }}</a>{% endfor %}</nav>
 <form method="post" action="/settings" class="stack" id="settings">{% include "_csrf.html" %}
 
 <div class="card" id="backup"><h2>Backup</h2>
 <dl class="kv"><dt>Recordings folder</dt><dd><code>{{ library_path }}</code> <a href="/library">Change</a></dd><dt>YouTube accounts</dt><dd>{{ accounts|length or 'None yet' }} <a href="/youtube">Manage</a></dd></dl>
 <div class="row">
   <div><label for="at">Upload yesterday at <span class="hint">{{ tz }}</span></label><input type="time" id="at" name="archive__schedule_time" value="{{ v['archive.schedule_time'] }}"></div>
-  <div><label for="kd">Keep what Coeus records for (days)</label><input type="number" id="kd" min="1" max="365" name="recorder__keep_days" value="{{ v['recorder.keep_days'] }}"></div>
   <div><label for="km">After the upload, the joined file</label><select id="km" name="archive__keep_merged"><option value="delete">is deleted</option><option value="keep" {{ 'selected' if v['archive.keep_merged'] == 'keep' }}>stays on the NAS</option></select></div>
 </div>
 <details><summary>How days are joined into videos</summary><div class="row">
@@ -19,8 +18,39 @@
   <label><input type="checkbox" name="archive__split_on_gaps" {{ 'checked' if v['archive.split_on_gaps'] }}> Start a new video after each gap</label></details>
 </div>
 
+<div class="card" id="own"><h2>What Coeus records itself</h2>
+<p class="muted">Only files that Coeus made are ever deleted. The Surveillance Station folder is read-only, and videos on YouTube stay.</p>
+<div class="row">
+  <div><label for="dr">Old recordings</label><select id="dr" name="recorder__delete_rule">{% for o, t in [('uploaded', 'are deleted once YouTube has them'), ('age', 'are deleted by age, uploaded or not'), ('never', 'are never deleted')] %}<option value="{{ o }}" {{ 'selected' if v['recorder.delete_rule'] == o }}>{{ t }}</option>{% endfor %}</select></div>
+  <div><label for="kd">But not before (days)</label><input type="number" id="kd" min="1" max="3650" name="recorder__keep_days" value="{{ v['recorder.keep_days'] }}"></div></div>
+<p class="hint">Cameras without backup have nothing to wait for: their recordings go after these days.</p>
+<h3>Cameras that keep no copy here</h3>
+<div class="row">
+  <div><label for="uh">One video every</label><select id="uh" name="recorder__upload_hours">{% for h in hours %}<option value="{{ h }}" {{ 'selected' if v['recorder.upload_hours'] == h }}>{{ h }} hour{{ 's' if h > 1 }}</option>{% endfor %}</select></div>
+  <div><label for="mg">Room for what isn't uploaded yet (GB)</label><input type="number" id="mg" min="1" step="1" name="recorder__max_gb" value="{{ '%g'|format(v['recorder.max_gb']|float) }}"></div></div>
+<p class="hint">With many cameras Coeus makes the videos longer, to stay within YouTube's daily limit. When the room is full it stops recording and tells you, rather than delete what isn't uploaded.</p>
+</div>
+
+<div class="card" id="names" data-title-preview data-general><h2>Video titles</h2>
+<p class="muted">For every camera that has no choice of its own.</p>
+<div class="row">
+  <div><label for="np">In front of every title</label><input type="text" id="np" name="names__prefix" data-t="prefix" maxlength="60" value="{{ v['names.prefix'] }}" placeholder="Nothing"></div>
+  <div><label for="nd">Date</label><input type="text" id="nd" name="names__date_format" data-t="date_format" list="dates" maxlength="40" value="{{ v['names.date_format'] }}" autocapitalize="none"><p class="hint">YYYY, MM, MMM, DD, ddd</p></div>
+  <div><label for="nt">Order and words</label><input type="text" id="nt" name="names__pattern" data-t="pattern" maxlength="250" value="{{ v['names.pattern'] }}" autocapitalize="none"><p class="hint">{prefix} {camera} {date} {part} {parts} {start} {end}</p></div></div>
+{% include "_title_preview.html" %}
+</div>
+
+<div class="card" id="tries"><h2>When a video fails</h2>
+<div class="row">
+  <div><label for="tt">Tries before you are told</label><input type="number" id="tt" min="1" max="20" name="archive__max_tries" value="{{ v['archive.max_tries'] }}"></div>
+  <div><label for="tw">Wait between them (minutes)</label><input type="number" id="tw" min="1" max="1440" name="archive__retry_minutes" value="{{ v['archive.retry_minutes'] }}"></div>
+  <div><label for="ta">After that, an upload</label><select id="ta" name="archive__after_tries"><option value="keep">is tried again every few hours</option><option value="stop" {{ 'selected' if v['archive.after_tries'] == 'stop' }}>waits until you press Try again</option></select></div></div>
+<label><input type="checkbox" name="archive__retry_longer" {{ 'checked' if v['archive.retry_longer'] }}> Wait longer after each try</label>
+<p class="hint">Waiting for YouTube's daily limit doesn't count as a failure.</p>
+</div>
+
 <div class="card" id="mail"><h2>Failure emails</h2>
-<p class="muted">Coeus tries an upload 3 times. If it still fails, a YouTube sign-in stops working, or footage is about to be deleted before it was backed up, you get one email about it.</p>
+<p class="muted">If a video still fails after its last try, a YouTube sign-in stops working, or footage is about to be deleted before it was backed up, you get one email about it.</p>
 <div class="row">
   <div><label for="mto">Send them to</label><input type="text" inputmode="email" id="mto" name="mail__to" value="{{ v['mail.to'] }}" placeholder="you@example.com" autocapitalize="none"></div>
   <div><label for="mh">Mail server (SMTP)</label><input type="text" id="mh" name="mail__host" value="{{ v['mail.host'] }}" placeholder="smtp.example.com" autocapitalize="none"></div>
@@ -64,6 +94,9 @@
   <div><label for="ft">How alike a face must be <span class="hint">higher is stricter; 0.363 is usual</span></label><input type="number" id="ft" step="0.001" min="0.1" max="0.95" name="faces__threshold" value="{{ v['faces.threshold'] }}"></div>
   <div><label for="fd">Same person again after (seconds)</label><input type="number" id="fd" min="0" name="faces__dedupe_seconds" value="{{ v['faces.dedupe_seconds'] }}"></div>
   <div><label for="er">Keep events for (days)</label><input type="number" id="er" min="1" name="events__retention_days" value="{{ v['events.retention_days'] }}"></div></div></div>
+<div class="card" id="updates"><h2>Newer versions</h2>
+<label><input type="checkbox" name="updates__check" {{ 'checked' if v['updates.check'] }}> Look for a newer version once a day</label>
+<p class="hint">This asks Docker Hub for the list of versions and tells it nothing about you. Coeus never updates itself.</p></div>
 <div class="save-bar"><button>Save settings</button></div>
 </form>
 <script>

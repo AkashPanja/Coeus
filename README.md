@@ -34,6 +34,10 @@ The pictures on this page show drawn sample footage.
   A camera can be made public instead, after a warning.
 - **Works with or without Surveillance Station.** Coeus only reads its folders, or records RTSP
   cameras itself.
+- **No storage? Upload only.** Coeus can record a camera, upload it every few hours and delete its own
+  files once YouTube has the video.
+- **Your rules.** How often a failed upload is tried, when Coeus's own old recordings go and how the
+  videos are named. The queue shows live how far each one is.
 - **Events and people.** Motion and faces in the regions you draw, matched on the device.
 - **Automations.** A doorbell calls an address, Coeus looks at the camera, and if it knows the
   person in the region it calls your webhook or Home Assistant.
@@ -97,7 +101,8 @@ Back up the data folder first. The database is upgraded on start and nothing in 
 - **Anywhere else:** `docker compose pull`, then `docker compose up -d`.
 
 Backup, System in Coeus shows the version that is running. It is the same as its tag on
-[Docker Hub](https://hub.docker.com/r/akashpanja/coeus/tags).
+[Docker Hub](https://hub.docker.com/r/akashpanja/coeus/tags). Coeus looks there once a day and tells you
+when a newer one is out; Settings, Newer versions, turns that off.
 
 ## Build it from source
 

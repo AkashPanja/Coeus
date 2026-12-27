@@ -11,7 +11,8 @@
 <div class="step"><h2>Recordings</h2><div class="pick">
   <label><input type="radio" name="source" value="folder" {{ 'checked' if cam.source != 'coeus' }}><span>Use a Surveillance Station folder<small>Coeus only reads it.</small></span></label>
   <div id="folderbox"><select name="recording_folder" aria-label="Folder"><option value="">No recordings</option>{% for f in folders %}<option {{ 'selected' if f == cam.recording_folder }}>{{ f }}</option>{% endfor %}</select>{% if not folders %}<p class="hint">No camera folders found. <a href="/library">Choose where the recordings are</a>.</p>{% endif %}</div>
-  <label><input type="radio" name="source" value="coeus" {{ 'checked' if cam.source == 'coeus' }}><span>Let Coeus record it<small>All day, from the stream address below. For homes without Surveillance Station.</small></span></label></div></div>
+  <label><input type="radio" name="source" value="coeus" {{ 'checked' if cam.source == 'coeus' and not cam.upload_only }}><span>Let Coeus record it<small>All day, from the stream address below. For homes without Surveillance Station. {% if keep_rule == 'never' %}It never deletes them.{% else %}Kept for {{ keep_days }} days{{ ', and longer if YouTube does not have them yet' if keep_rule == 'uploaded' }}.{% endif %}</small></span></label>
+  <label><input type="radio" name="source" value="upload" {{ 'checked' if cam.source == 'coeus' and cam.upload_only }}><span>Record, upload and keep no copy here<small>For homes without storage. A video goes to YouTube every {{ upload_hours }} hours, and its files here are deleted once YouTube has finished with it. Until then they need room: up to {{ '%g'|format(max_gb|float) }} GB. The wall can only play what is still here.</small></span></label></div></div>
 
 <div class="step"><h2>Stream</h2><div>
   <label for="rtsp_url">Stream address <span class="hint">needed for live view, recording and automations</span></label><input type="text" name="rtsp_url" id="rtsp_url" value="{{ cam.rtsp_url or '' }}" placeholder="rtsp://user:password@192.168.1.20:554/stream1" autocapitalize="none" autocomplete="off">
@@ -37,15 +38,20 @@
   <canvas id="pic" aria-hidden="true"></canvas><p class="muted" id="rlist" style="margin:0 0 10px"></p><button type="button" class="secondary small" id="redit">Draw and edit regions</button></div></div>{% endif %}
 
 <div class="step"><h2>Backup</h2><div>
-  <label><input type="checkbox" name="archive_enabled" {{ 'checked' if cam.archive_enabled }}> Back up every night to YouTube</label>
+  <label><input type="checkbox" name="archive_enabled" {{ 'checked' if cam.archive_enabled }}> <span>Back up every night to YouTube</span></label>
   {% if accounts %}<label for="yt_account_id">YouTube account</label><select name="yt_account_id" id="yt_account_id"><option value="">Choose one</option>{% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if a.id == cam.yt_account_id }}>{{ a.name }}{{ ', ' ~ a.channel_title if a.channel_title }}{{ ' (not connected)' if not a.connected }}</option>{% endfor %}</select>
   <div class="form-foot" style="margin-top:12px"><button type="button" class="small secondary" onclick="testAccount()">Test the account</button><a href="/youtube/new?next={{ here }}">Add another</a><span id="acct_out" class="muted" role="status"></span></div>
   <fieldset class="pick"><legend>Who can watch new uploads</legend>
   <label><input type="radio" name="yt_visibility" value="private" {{ 'checked' if not cam.yt_public }}><span>Only you<small>Private on YouTube.</small></span></label>
   <label><input type="radio" name="yt_visibility" value="public" {{ 'checked' if cam.yt_public }}><span>Everyone<small>Public on YouTube. Coeus asks once more before it does this. Videos already uploaded stay as they are.</small></span></label></fieldset>
-  <label for="tt">Video title <span class="hint">{camera} {date} {part} {parts} {start} {end}</span></label><input type="text" id="tt" name="yt_title_template" value="{{ cam.yt_title_template }}">
+  <fieldset class="titles" data-title-preview><legend>Video title</legend><p class="hint" style="margin:0">Blank fields follow <a href="/settings#names">the general choice</a>.</p>
+  <div class="row"><div><label for="tn">Name</label><input type="text" id="tn" name="yt_name" data-t="name" maxlength="100" value="{{ cam.yt_name or '' }}" placeholder="{{ cam.name or 'Front Door' }}"></div>
+  <div><label for="tp">In front of it</label><input type="text" id="tp" name="yt_prefix" data-t="prefix" maxlength="60" value="{{ cam.yt_prefix or '' }}" placeholder="{{ names['names.prefix'] }}"></div>
+  <div><label for="td">Date</label><input type="text" id="td" name="yt_date_format" data-t="date_format" list="dates" maxlength="40" value="{{ cam.yt_date_format or '' }}" placeholder="{{ names['names.date_format'] }}" autocapitalize="none"></div></div>
+  <details {{ 'open' if own_pattern }}><summary>Own order and words</summary><input type="text" id="tt" name="yt_title_template" data-t="pattern" aria-label="Pattern" value="{{ own_pattern }}" placeholder="{{ names['names.pattern'] }}" autocapitalize="none"><p class="hint">{prefix} {camera} {date} {part} {parts} {start} {end}</p></details>
+  {% include "_title_preview.html" %}</fieldset>
   {% if cam.yt_playlist_id %}<p class="hint"><a href="https://www.youtube.com/playlist?list={{ cam.yt_playlist_id }}" target="_blank" rel="noopener">Its playlist on YouTube</a></p>{% endif %}
-  {% else %}<input type="hidden" name="yt_title_template" value="{{ cam.yt_title_template }}"><p class="hint" style="margin:0">This needs a YouTube account. <a href="/youtube/new?next={{ here }}">Add one</a>, now or later.</p>{% endif %}</div></div>
+  {% else %}{% for f in ['yt_name', 'yt_prefix', 'yt_date_format'] %}<input type="hidden" name="{{ f }}" value="{{ cam[f] or '' }}">{% endfor %}<input type="hidden" name="yt_title_template" value="{{ own_pattern }}"><p class="hint" style="margin:0">This needs a YouTube account. <a href="/youtube/new?next={{ here }}">Add one</a>, now or later.</p>{% endif %}</div></div>
 <div class="form-foot"><button>Save</button><a href="/cameras">Cancel</a></div>
 </form>
 {% if cam.id %}<form method="post" action="/cameras/{{ cam.id }}/delete" data-confirm="Remove {{ cam.name }} from Coeus? Its recordings stay where they are.">{% include "_csrf.html" %}<button class="danger">Remove this camera</button></form>{% endif %}
@@ -58,7 +64,7 @@ async function testAccount(){const o=by('acct_out'),id=by('yt_account_id').value
 async function probe(){const o=by('probe_out');if(!by('onvif_host').value.trim()){o.textContent='Type the camera’s IP address first.';return}o.textContent='Asking…';const j=await postForm('/cameras/onvif-probe',{host:by('onvif_host').value,port:by('onvif_port').value||80,username:by('onvif_user').value,password:by('onvif_password').value});
   if(!j.ok){o.textContent='The camera didn’t answer: '+j.error;return}if(!j.profiles.length){o.textContent='It answered, but lists no streams.';return}
   by('rtsp_url').value=j.profiles[0].uri;if(j.profiles.length>1)by('sub_rtsp_url').value=j.profiles.at(-1).uri;o.textContent='Filled in: '+j.profiles.map(p=>p.width+'×'+p.height).join(', ')}
-const src=[...document.querySelectorAll('[name=source]')],fold=()=>{by('folderbox').hidden=src[1].checked};src.forEach(r=>r.onchange=fold);fold();
+const src=[...document.querySelectorAll('[name=source]')],arch=document.querySelector('[name=archive_enabled]'),fold=()=>{by('folderbox').hidden=!src[0].checked;const up=src[2].checked;if(up)arch.checked=true;arch.onclick=up?()=>false:null;arch.nextElementSibling.textContent=up?'Uploaded to YouTube through the day':'Back up every night to YouTube'};src.forEach(r=>r.onchange=fold);fold();
 {% if cam.id %}document.addEventListener('DOMContentLoaded',async()=>{const r=await fetch('/api/cameras/{{ cam.id }}/regions');if(!r.ok)return;const j=await r.json();
   const show=list=>{by('rlist').textContent=list.length?list.map(x=>x.name+(x.kind==='exclude'?' (ignored)':'')).join(', '):'No regions yet: the whole picture is watched.';Regions.preview(by('pic'),{{ cam.id }},list,(list[0]||{}).id,j.rotate)};show(j.regions);
   by('redit').onclick=by('pic').onclick=()=>Regions.open({{ cam.id }},{onSave:show})});{% endif %}

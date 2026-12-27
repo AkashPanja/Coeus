@@ -10,6 +10,7 @@ import logging
 import shutil
 import subprocess
 import tempfile
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -78,6 +79,14 @@ def probe_format(path: Path, ffprobe: str = "ffprobe", timeout: int = 60) -> str
             return " ".join(str(s.get(k, "")) for k in ("codec_name", "width", "height",
                                                         "pix_fmt", "time_base"))
     return None
+
+
+def probe_picture(path: Path, ffprobe: str = "ffprobe") -> str:
+    """The picture's size as "2560x1440" ("" if unreadable)."""
+    for s in _streams(path, "width,height", ffprobe) or []:
+        if s.get("codec_type") == "video" and s.get("width"):
+            return f"{s['width']}x{s['height']}"
+    return ""
 
 
 @dataclass(frozen=True)
@@ -259,16 +268,27 @@ def _feed_sound(pipe, segs: list[PlannedSegment], sounds: list[Sound | None], ra
     return lost
 
 
+def _read_progress(pipe, total: float, report) -> None:
+    """ffmpeg's -progress lines, as a share of `total` seconds. Always reads to the end."""
+    try:
+        for line in pipe:
+            key, _, value = line.decode(errors="replace").strip().partition("=")
+            if key == "out_time_us" and value.isdigit() and total and report:
+                report(min(int(value) / 1e6 / total, 1.0))
+    except (OSError, ValueError):
+        pass
+
+
 def _join(segs: list[PlannedSegment], list_path: Path, tmp: Path, ffmpeg: str, ffprobe: str,
-          sounds: list[Sound | None], how: str) -> int:
+          sounds: list[Sound | None], how: str, on_progress=None) -> int:
     """One attempt. `how` is what happens to the sound: copy, convert or drop.
     Returns the number of segments whose sound couldn't be read."""
     known = [s for s in sounds if s]
     rate = max((s.rate for s in known), default=0)
     rate = next((r for r in AAC_RATES if r >= rate), AAC_RATES[-1])
     channels = min(max((s.channels for s in known), default=1) or 1, 2)
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
-           "-f", "concat", "-safe", "0", "-i", str(list_path)]
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-nostats",
+           "-progress", "pipe:1", "-f", "concat", "-safe", "0", "-i", str(list_path)]
     if how == "convert":
         cmd += ["-f", "s16le", "-ar", str(rate), "-ac", str(channels), "-i", "pipe:0",
                 "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac",
@@ -281,8 +301,12 @@ def _join(segs: list[PlannedSegment], list_path: Path, tmp: Path, ffmpeg: str, f
     cmd += ["-fflags", "+genpts", "-avoid_negative_ts", "make_zero", str(tmp)]
     lost = 0
     with tempfile.TemporaryFile() as err:
-        proc = subprocess.Popen(cmd, stderr=err, stdin=(
+        proc = subprocess.Popen(cmd, stderr=err, stdout=subprocess.PIPE, stdin=(
             subprocess.PIPE if how == "convert" else subprocess.DEVNULL))
+        total = sum(s.duration for s in segs)
+        reader = threading.Thread(target=_read_progress, daemon=True,
+                                  args=(proc.stdout, total, on_progress))
+        reader.start()
         try:
             if proc.stdin:
                 try:
@@ -295,6 +319,8 @@ def _join(segs: list[PlannedSegment], list_path: Path, tmp: Path, ffmpeg: str, f
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
+            reader.join(5)
+            proc.stdout.close()
         err.seek(0)
         text = err.read().decode(errors="replace")
     if code != 0 or not tmp.exists() or tmp.stat().st_size == 0:
@@ -304,7 +330,7 @@ def _join(segs: list[PlannedSegment], list_path: Path, tmp: Path, ffmpeg: str, f
 
 
 def merge(segs: list[PlannedSegment], output: Path, ffmpeg: str = "ffmpeg",
-          ffprobe: str = "ffprobe", notes: list[str] | None = None) -> Path:
+          ffprobe: str = "ffprobe", notes: list[str] | None = None, on_progress=None) -> Path:
     """Join segments without re-encoding the video.
 
     Sound never stops a backup: what can't be converted is left out, and `notes` says so.
@@ -326,7 +352,7 @@ def merge(segs: list[PlannedSegment], output: Path, ffmpeg: str = "ffmpeg",
     try:
         for i, how in enumerate(ways):
             try:
-                lost = _join(segs, list_path, tmp, ffmpeg, ffprobe, sounds, how)
+                lost = _join(segs, list_path, tmp, ffmpeg, ffprobe, sounds, how, on_progress)
             except RuntimeError as err:
                 if i + 1 == len(ways) or "No space left" in str(err):
                     raise

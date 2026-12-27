@@ -16,8 +16,24 @@ DEFAULTS: dict[str, Any] = {
     "archive.keep_merged": "delete",  # delete|keep
     "archive.settle_minutes": 5,
     "archive.last_planned_day": "",  # YYYY-MM-DD; days after it are still to be queued
+    # When joining or uploading fails: tries before the owner is told, and the wait between them
+    "archive.max_tries": 3,
+    "archive.retry_minutes": 10,
+    "archive.retry_longer": True,  # wait longer after each try
+    "archive.after_tries": "keep",  # an upload goes on every few hours, or "stop"
     # Coeus's own recordings (cameras without Surveillance Station)
     "recorder.keep_days": 7,
+    "recorder.delete_rule": "uploaded",  # uploaded (only once on YouTube)|age|never
+    # Cameras that are uploaded without keeping a copy: hours per video, and space they may use
+    "recorder.upload_hours": 3,
+    "recorder.max_gb": 50,
+    # Video titles (coeus/youtube/names.py)
+    "names.prefix": "",
+    "names.date_format": "YYYY-MM-DD",
+    "names.pattern": "{camera} — {date} (part {part}/{parts})",
+    # Ask Docker Hub once a day whether there is a newer version
+    "updates.check": True,
+    "updates.newest": {},  # {"tag": ..., "at": when it was asked}
     # Recordings library: folder (relative to the mounted path) that holds the camera folders
     "library.root": "",
     # YouTube (accounts live in their own table; quota state is keyed by OAuth client id)

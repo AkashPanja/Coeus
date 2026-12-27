@@ -219,6 +219,21 @@ def video_visibility(service, video_id: str) -> str:
     return str(items[0].get("status", {}).get("privacyStatus") or "")
 
 
+def upload_states(service, video_ids: list[str]) -> dict[str, tuple[str, str]]:
+    """{video id: (state, reason)}: processing, processed, failed, rejected or gone."""
+    out = {v: ("gone", "") for v in video_ids}
+    for i in range(0, len(video_ids), 50):
+        resp = service.videos().list(part="status", id=",".join(video_ids[i:i + 50]),
+                                     maxResults=50).execute()
+        for item in resp.get("items", []):
+            st = item.get("status", {})
+            state = st.get("uploadStatus") or "uploaded"
+            reason = st.get("rejectionReason") or st.get("failureReason") or ""
+            out[item["id"]] = ({"uploaded": "processing", "deleted": "gone"}.get(state, state),
+                               reason)
+    return out
+
+
 def make_private(service, video_id: str) -> None:
     service.videos().update(part="status", body={"id": video_id, "status": {
         "privacyStatus": "private", "selfDeclaredMadeForKids": False}}).execute()

@@ -7,7 +7,7 @@
 <tr><th>Camera</th><th>Recorded by</th><th>Watched live</th><th>Regions</th><th>Nightly backup</th><th></th></tr>
 {% for c in cams %}{% set st = statuses[c.id] %}
 <tr><td><a href="/cameras/{{ c.id }}/edit"><strong>{{ c.name }}</strong></a></td>
-<td>{{ 'Coeus' if c.source == 'coeus' else ('Surveillance Station' if c.recording_folder else 'Nothing yet') }}</td>
+<td>{% if c.source == 'coeus' and recording.get(c.id) %}<span class="badge failed">{{ recording[c.id]|capitalize }}</span>{% else %}{{ ('Coeus, no copy here' if c.upload_only else 'Coeus') if c.source == 'coeus' else ('Surveillance Station' if c.recording_folder else 'Nothing yet') }}{% endif %}</td>
 <td>{% if c.monitor_enabled %}<span><span class="badge {{ 'live' if st and st.state == 'online' else (st.state if st else '') }}">{{ {'online': 'Live', 'connecting': 'Connecting', 'reconnecting': 'Reconnecting', 'error': 'Not answering'}.get(st.state, st.state) if st else 'Starting' }}</span></span>{% else %}<span class="muted">No</span>{% endif %}</td>
 <td><a href="/cameras/{{ c.id }}/regions">{{ c.zones|length or 'Draw one' }}{{ ' region' ~ ('s' if c.zones|length != 1) if c.zones }}</a></td>
 <td><span>{% if c.archive_enabled %}<span class="badge ok">On</span>{% else %}<span class="muted">Off</span>{% endif %}{% if c.yt_public %} <span class="badge public">Public</span>{% endif %}</span></td>

@@ -61,11 +61,17 @@ class Camera(Base):
     position: Mapped[int] = mapped_column(Integer, default=0)  # order on the wall
     # Who records: an existing Surveillance Station folder, or Coeus itself.
     source: Mapped[str] = mapped_column(String(16), default="folder")  # folder|coeus
+    # Recorded by Coeus, uploaded in parts through the day, and deleted once YouTube has it.
+    upload_only: Mapped[bool] = mapped_column(Boolean, default=False)
     # Archive
     recording_folder: Mapped[str] = mapped_column(String(256), default="")
     archive_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     yt_title_template: Mapped[str] = mapped_column(
         String(256), default="{camera} — {date} (part {part}/{parts})")
+    # Its own choices for video titles; blank means the general ones in Settings.
+    yt_name: Mapped[str] = mapped_column(String(100), default="")
+    yt_prefix: Mapped[str] = mapped_column(String(60), default="")
+    yt_date_format: Mapped[str] = mapped_column(String(40), default="")
     # Whether new uploads are public. Only the confirmation page sets it (routes.py).
     yt_public: Mapped[bool] = mapped_column(Boolean, default=False)
     # From the first version, which ignored it. Never read: a value left in an old database
@@ -208,6 +214,16 @@ class ArchiveJob(Base):
     video_id: Mapped[str] = mapped_column(String(32), default="")
     asked_public: Mapped[bool] = mapped_column(Boolean, default=False)  # how the upload began
     visibility: Mapped[str] = mapped_column(String(16), default="")  # what YouTube says it is
+    title: Mapped[str] = mapped_column(String(128), default="")
+    picture: Mapped[str] = mapped_column(String(16), default="")  # recorded size, "2560x1440"
+    uploaded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    uploaded_to: Mapped[int | None] = mapped_column(Integer, nullable=True)  # YouTubeAccount.id
+    # "" until YouTube has finished with the video; then "yes", or "gone" if it isn't there.
+    # Nothing local is deleted because of an upload before this says "yes".
+    confirmed: Mapped[str] = mapped_column(String(16), default="")
+    yt_failures: Mapped[int] = mapped_column(Integer, default=0)  # uploads YouTube couldn't use
+    skipped: Mapped[list | None] = mapped_column(JSON, nullable=True)  # unreadable files
+    cleaned: Mapped[bool] = mapped_column(Boolean, default=False)  # its files were deleted
     error: Mapped[str] = mapped_column(Text, default="")
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     # Failed tries in a row at the current step, and when the next one is due.

@@ -17,7 +17,8 @@ from coeus.config import Settings
 from coeus.db import session_scope
 from coeus.live import LiveManager
 from coeus.llm.providers import LLMProvider, get_provider
-from coeus.models import ActionLog, Camera, Event, FaceSample, Person, Rule
+from coeus.models import (ActionLog, Camera, Event, FaceSample, Person, Rule,
+                          YouTubeAccount)
 from coeus.recorder import RecordConfig, RecorderManager
 from coeus.vision.faces import Gallery, Match, SFaceBackend
 from coeus.vision.monitor import CameraConfig, CameraMonitor, Detection, MonitorManager
@@ -152,12 +153,22 @@ class Runtime:
         return out[:limit]
 
     def sync_monitors(self) -> None:
+        from coeus.jobs.keep import limit_bytes, upload_hours
         self.monitors.sync(self.camera_configs())
         with session_scope() as db:
-            self.recorders.sync([RecordConfig(c.id, c.recording_folder, c.rtsp_url)
-                                 for c in db.scalars(select(Camera).where(
-                                     Camera.source == "coeus"))
-                                 if c.recording_folder and c.rtsp_url])
+            cams = [c for c in db.scalars(select(Camera).where(Camera.source == "coeus")
+                                          .order_by(Camera.id))
+                    if c.recording_folder and c.rtsp_url
+                    # Without an account there is nowhere for the footage to go.
+                    and not (c.upload_only and not (c.archive_enabled and c.yt_account_id))]
+            shares = tuple(c.recording_folder for c in cams if c.upload_only)
+            limit = limit_bytes(db)
+            hours = {c.id: upload_hours(db, db.get(YouTubeAccount, c.yt_account_id))
+                     for c in cams if c.upload_only}
+            self.recorders.sync([RecordConfig(c.id, c.recording_folder, c.rtsp_url,
+                                              *((shares, limit, hours[c.id]) if c.upload_only
+                                                else ()))
+                                 for c in cams])
 
     # -- events ------------------------------------------------------------------
     def handle_detection(self, det: Detection) -> None:

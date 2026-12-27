@@ -125,8 +125,24 @@ For live view and automations, Coeus also needs the camera's own stream. Open **
 
 ![A new camera: its name, where its recordings come from and its stream address](images/camera.jpg)
 
-Allow 10 to 15 GB per camera and day when Coeus records. It keeps 7 days unless you change that in
-**Settings**, Backup.
+Allow 10 to 15 GB per camera and day when Coeus records. It deletes its own recordings after 7 days,
+or later if YouTube doesn't have them yet. Change that in **Settings**, **What Coeus records itself**.
+Surveillance Station's recordings are never deleted by Coeus.
+
+**Without room for recordings**
+
+Choose **Record, upload and keep no copy here** instead. You need a YouTube account in Coeus first
+([step 7](#7-back-up-to-youtube)). Every 3 hours a video goes to YouTube, and Coeus deletes its own
+files of that time once YouTube has finished with it.
+
+- Until then the files need some room, up to 50 GB for all these cameras together. **Backup** shows how
+  much they use.
+- If uploads fall behind you get an email. When the room is full, recording stops until uploads
+  work again. Coeus doesn't delete anything that YouTube doesn't have.
+- The wall can only play what is still here. For older hours it says "No longer kept here", and you
+  watch them on YouTube.
+- It takes a steady internet connection: one camera at 4 Mbit/s needs a little more than 4 Mbit/s of
+  upload, day and night.
 
 ## 4. Watch live and look back
 
@@ -219,7 +235,18 @@ You make your own Google Cloud project for this, once.
 ![Adding a YouTube account, with the steps in Google](images/youtube.jpg)
 
 To back up a day now, open **Backup**, press **Days** next to the folder and then **Back up now**.
-**Queue** shows what is waiting and what failed.
+**Queue** shows how far each video is, what is waiting and what failed. Press **Try again** next to a
+video, or **Try all failed again**.
+
+![The queue: two videos in progress with percent and time left, one waiting, one failed](images/queue.jpg)
+
+**Only 360p on YouTube?** That is normal at first. Coeus uploads the picture as your camera recorded it,
+and **Queue** shows its size. YouTube plays a low quality until it has made the HD version, which can
+take hours for a long video.
+
+**To name the videos your way**, open **Settings**, **Video titles**: something in front, the date
+format, and the order of the words. A camera's own page can have its own name and format. The preview
+shows the result. If two videos would get the same title, Coeus adds the date or a number at the end.
 
 **To let everyone watch a camera's videos**, for example one that looks at the sky or your garden,
 open the camera's page, choose **Everyone** under **Who can watch new uploads** and save. Coeus says
@@ -244,7 +271,9 @@ Open **Settings**, **Failure emails**, enter your mail server and press **Save a
 <img src="images/emails.jpg" width="320" alt="Failure emails: where to send them and the mail server">
 
 Coeus tries an upload 3 times and then writes to you with the video and the reason. It also writes
-when a YouTube sign-in stops working, and when footage is about to be deleted before it was backed up.
+when a YouTube sign-in stops working, when YouTube rejects a video, and when footage is about to be
+deleted before it was backed up. **When a video fails**, in Settings, changes the number of tries, the
+wait between them and what happens after the last one.
 
 With Gmail, use `smtp.gmail.com` and an [app password](https://support.google.com/accounts/answer/185833).
 Your normal password doesn't work.
@@ -282,6 +311,9 @@ put it behind a reverse proxy with HTTPS. Don't open the port to the internet.
 
 The database is upgraded on start. Your logins, cameras, people and settings stay.
 
+Coeus looks on Docker Hub once a day and shows in **Settings** and under **Backup**, **System** when a
+newer version is out. It doesn't update itself.
+
 **Still the old version, or no version under System?** Your compose text may miss the line
 `pull_policy: always`, so the NAS keeps the image it has. Updating under **Image** alone can leave the
 old one running too. Name the version instead, which the NAS then has to download:
@@ -311,6 +343,9 @@ Configurations**.
 | YouTube asks for a new sign-in every week | Publish the app: Google Auth Platform, Audience, Publish app. Then sign in again in Coeus. |
 | Uploads wait until the next day | The daily limit is used up. Coeus goes on by itself. |
 | An error is still there after an update | The old version may still be running. Check it under Backup, System, and see [Update Coeus](#11-update-coeus). |
+| Videos on YouTube play in 360p only | YouTube is still making the HD version. If it is the same a day later, compare it with the size under Backup, Queue: that is what the camera recorded. |
+| "Recording has stopped: no room left" | Uploads didn't keep up. Backup, Queue says why. Fix that, or allow more room in Settings, What Coeus records itself. |
+| The wall says "No longer kept here" | That camera keeps no copy. Watch that time on YouTube. |
 | An upload failed | Backup, Queue has the reason and lets you try again. |
 | A webhook has no link to the picture, or an email no link to Coeus | Set `COEUS_PUBLIC_URL` to the address you open Coeus at. |
 

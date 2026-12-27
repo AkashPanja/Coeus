@@ -2,6 +2,11 @@
 {% block content %}
 <div class="page-head"><div><h1>Backup</h1><div class="sub">Every night the day before is joined into one video per camera and uploaded to YouTube, private unless you make a camera public. The wall always plays from your own recordings.</div></div></div>
 {% include "_backup_nav.html" %}
+{% if space %}<div class="card space"><h2>Waiting for YouTube</h2>
+<p style="margin:0">{{ space.cameras|join(', ') }} keep{{ 's' if space.cameras|length == 1 }} no copy here. What isn't uploaded yet takes {{ space.used|filesize }} of {{ space.limit|filesize }}.</p>
+<progress max="100" value="{{ [space.share * 100, 100]|min }}" aria-label="Room in use"></progress>
+{% if space.full %}<p class="notice">Recording has stopped: {% if space.used >= space.limit %}this room is full{% else %}the disk has only {{ space.free|filesize }} left, and joining a video needs {{ space.spare|filesize }}{% endif %}. Coeus doesn't delete what isn't uploaded. {% if space.waiting_reason %}What holds it up: {{ space.waiting_reason }}. {% endif %}<a href="/jobs">Look at the queue</a> or <a href="/settings#own">allow more room</a>.</p>
+{% elif space.late or space.share >= 0.8 %}<p class="notice">Uploads are falling behind{% if space.oldest %}: the oldest recording still here is from {{ space.oldest|localtime('%a %d %b, %H:%M') }}{% endif %}. When the room is full, recording stops. {% if space.waiting_reason %}What holds it up: {{ space.waiting_reason }}. {% endif %}<a href="/jobs">Look at the queue</a></p>{% endif %}</div>{% endif %}
 {% if not folders %}<div class="card"><p>No recordings here yet: <code>{{ root }}</code> holds no camera folders.</p><div class="actions"><a class="btn" href="/library">Choose the recordings folder</a><a class="btn secondary" href="/cameras/new?source=coeus">Let Coeus record a camera</a></div></div>
 {% else %}
 {% if not accounts %}<div class="card"><p style="margin-top:0">Connect a YouTube account to back these up. They play on the wall without one.</p><a class="btn" href="/youtube/new?next=/recordings">Add a YouTube account</a></div>{% endif %}
@@ -11,7 +16,7 @@
 {% if c %}{% set a = accounts|selectattr('id', 'equalto', c.yt_account_id)|first %}
 {% if renamed.any %}<td>{% if c.name != f %}<a href="/cameras/{{ c.id }}/edit">{{ c.name }}</a>{% endif %}</td>{% endif %}
 <td><span>{% if a %}{{ a.name }}{% if not a.connected or a.auth_error %} <a class="badge failed" href="/youtube">sign in again</a>{% endif %}{% else %}<span class="muted">Nothing chosen</span>{% endif %}{% if c.yt_public %} <a class="badge public" href="/cameras/{{ c.id }}/edit" title="Everyone can watch its new uploads">Public</a>{% endif %}</span></td>
-<td>{% if c.archive_enabled %}<span class="badge ok">On</span>{% else %}<a href="/cameras/{{ c.id }}/edit">Turn on</a>{% endif %}</td>
+<td>{% if c.source == 'coeus' and recording.get(c.id) %}<span class="badge failed" title="{{ recording[c.id] }}">Not recording</span>{% elif c.upload_only and c.archive_enabled %}<span class="badge ok">All day, no copy here</span>{% elif c.archive_enabled %}<span class="badge ok">On</span>{% else %}<a href="/cameras/{{ c.id }}/edit">Turn on</a>{% endif %}</td>
 <td><span><a class="btn small secondary" href="/recordings/{{ f|urlencode }}">Days</a></span></td>
 {% else %}<td colspan="{{ 4 if renamed.any else 3 }}"><form method="post" action="/recordings/{{ f|urlencode }}/add" class="actions">{% include "_csrf.html" %}
   {% if accounts %}<select name="yt_account_id" aria-label="Back up to" style="width:auto"><option value="">Without backup</option>{% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if accounts|length == 1 }}>Back up to {{ a.name }}</option>{% endfor %}</select>{% endif %}<button class="small">Add this camera</button></form></td>{% endif %}</tr>

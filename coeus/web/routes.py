@@ -1,6 +1,7 @@
 """HTML pages and form handlers."""
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import shutil
@@ -19,11 +20,12 @@ from coeus import notify
 from coeus import settings_store as ss
 from coeus.actions.engine import ACTION_TYPES, EVENT_TYPES
 from coeus.db import get_db
-from coeus.jobs import archive
+from coeus import updates
+from coeus.jobs import archive, keep
 from coeus.models import (ActionLog, ArchiveJob, Camera, Event, FaceSample, Person, Rule, User,
                           YouTubeAccount)
 from coeus.llm.providers import CATALOG
-from coeus.recordings.synology import list_camera_folders, summarize_days
+from coeus.recordings.synology import DaySummary, list_camera_folders, summarize_days
 from coeus.recorder import folder_name
 from coeus.security import (admin_user, authenticate, current_user, hash_password, throttle,
                             new_session_key, start_session, verify_password)
@@ -33,6 +35,7 @@ from coeus.vision import faces as fr
 from coeus.web import routes_setup
 from coeus.web.common import flash, redirect, render
 from coeus.web.routes_regions import grab
+from coeus.youtube import names
 from coeus.youtube import uploader as yt
 
 log = logging.getLogger(__name__)
@@ -129,7 +132,8 @@ def dashboard(request: Request, user: User = Depends(admin_user), db: Session = 
     except OSError:
         pass
     live = next((c for c in cams if c.monitor_enabled), None)
-    return render(request, "dashboard.html", version=version(), cams=cams, statuses=statuses, events=events,
+    return render(request, "dashboard.html", version=version(),
+                  newer=updates.newer(db), cams=cams, statuses=statuses, events=events,
                   live=live,
                   job_counts=job_counts, accounts=accounts, quotas=quotas, disk=disk,
                   people=db.scalar(select(func.count()).select_from(Person)))
@@ -138,7 +142,8 @@ def dashboard(request: Request, user: User = Depends(admin_user), db: Session = 
 # --- Cameras ------------------------------------------------------------------
 
 CAMERA_FIELDS = ("name", "rtsp_url", "sub_rtsp_url", "onvif_host", "onvif_user",
-                 "recording_folder", "yt_title_template", "face_mode")
+                 "recording_folder", "yt_title_template", "yt_name", "yt_prefix",
+                 "yt_date_format", "face_mode")
 
 
 @router.get("/cameras")
@@ -148,7 +153,44 @@ def cameras(request: Request, user: User = Depends(admin_user), db: Session = De
     runtime = rt(request)
     statuses = {c.id: (runtime.monitors.get(c.id).status if runtime.monitors.get(c.id) else None)
                 for c in cams}
-    return render(request, "cameras.html", cams=cams, statuses=statuses)
+    return render(request, "cameras.html", cams=cams, statuses=statuses,
+                  recording=recorder_states(request))
+
+
+def name_defaults(db: Session) -> dict:
+    return {k: ss.get(db, k) for k in ("names.prefix", "names.date_format", "names.pattern")}
+
+
+def date_choices(request: Request) -> list[tuple[str, str]]:
+    day = rt(request).now_local().date() - timedelta(days=1)
+    return [(f, names.format_date(f, day)) for f in names.DATE_CHOICES]
+
+
+@router.get("/api/title-preview")
+def title_preview(request: Request, camera: str = "", camera_id: int = 0, name: str = "",
+                  prefix: str = "", date_format: str = "", pattern: str = "",
+                  general: bool = False, user: User = Depends(admin_user),
+                  db: Session = Depends(get_db, scope="function")):
+    """What a video would be called with these choices, before they are saved."""
+    defaults = name_defaults(db)
+    cams = list(db.scalars(select(Camera).order_by(Camera.name)))
+    if general:  # the choices for every camera without its own
+        defaults = {"names.prefix": prefix, "names.date_format": date_format,
+                    "names.pattern": pattern}
+        cam = next((c for c in cams if not (c.yt_name or c.yt_prefix or c.yt_date_format)),
+                   None) or Camera(name="Front Door")
+    else:
+        cam = Camera(id=camera_id, name=camera.strip() or "Front Door", yt_name=name,
+                     yt_prefix=prefix, yt_date_format=date_format, yt_title_template=pattern)
+    style = names.style_of(cam, defaults)
+    wrong = names.problem(style)
+    if wrong:
+        return {"ok": False, "problem": wrong}
+    day = rt(request).now_local().date() - timedelta(days=1)
+    title, added = names.title(style, names.Video(cam.name, day, 1, 2, "00:00", "11:50"),
+                               [(names.style_of(c, defaults), c.name) for c in cams
+                                if c.id != cam.id and c.name != cam.name])
+    return {"ok": True, "title": title, "added": added, "length": len(title)}
 
 
 @router.get("/cameras/new")
@@ -157,8 +199,6 @@ def camera_form(request: Request, cam_id: int | None = None, folder: str = "", s
                 user: User = Depends(admin_user), db: Session = Depends(get_db, scope="function")):
     request.state.user = user
     cam = db.get(Camera, cam_id) if cam_id else Camera(name=folder, recording_folder=folder,
-                                                       yt_title_template="{camera} — {date} "
-                                                       "(part {part}/{parts})",
                                                        face_mode="local",
                                                        detect_fps=5.0, cooldown_s=30,
                                                        onvif_port=80, rotate=0, source=(
@@ -167,8 +207,15 @@ def camera_form(request: Request, cam_id: int | None = None, folder: str = "", s
     if cam is None:
         raise HTTPException(404)
     folders = list_camera_folders(lib_root(request, db))
+    defaults = name_defaults(db)
     return render(request, "camera_form.html", cam=cam, folders=folders,
-                  accounts=accounts_of(db))
+                  accounts=accounts_of(db), names=defaults, date_choices=date_choices(request),
+                  own_pattern="" if cam.yt_title_template == names.DEFAULT_PATTERN
+                  else cam.yt_title_template or "", keep_days=ss.get(db, "recorder.keep_days"),
+                  keep_rule=ss.get(db, "recorder.delete_rule"),
+                  upload_hours=keep.upload_hours(db, db.get(YouTubeAccount, cam.yt_account_id)
+                                                 if cam.yt_account_id else None),
+                  max_gb=ss.get(db, "recorder.max_gb"))
 
 
 @router.post("/cameras/save")
@@ -187,17 +234,23 @@ async def camera_save(request: Request, user: User = Depends(admin_user),
     cam.onvif_port = int(form.get("onvif_port") or 80)
     turn = str(form.get("rotate") or "0")
     cam.rotate = int(turn) if turn in ("90", "180", "270") else 0
-    cam.source = "coeus" if form.get("source") == "coeus" else "folder"
+    cam.source = "coeus" if form.get("source") in ("coeus", "upload") else "folder"
+    cam.upload_only = form.get("source") == "upload"
     cam.detect_fps = max(0.5, min(15.0, float(form.get("detect_fps") or 5)))
     cam.cooldown_s = max(0, int(form.get("cooldown_s") or 30))
     cam.monitor_enabled = form.get("monitor_enabled") == "on"
-    cam.archive_enabled = form.get("archive_enabled") == "on"
+    cam.archive_enabled = form.get("archive_enabled") == "on" or cam.upload_only
     acct_id = str(form.get("yt_account_id") or "")
     cam.yt_account_id = int(acct_id) if acct_id.isdigit() and db.get(YouTubeAccount, int(acct_id)) \
         else None
     if not cam.name:
         flash(request, "Name is required", "error")
         return redirect("/cameras/new")
+    wrong = names.problem(names.style_of(cam, name_defaults(db)))
+    if wrong:
+        flash(request, f"The video title can't be used. {wrong}", "error")
+        db.rollback()
+        return redirect(f"/cameras/{cam_id}/edit" if cam_id else "/cameras/new")
     if cam.source == "coeus":
         if not cam.rtsp_url:
             flash(request, "To let Coeus record, add the camera's stream address", "error")
@@ -236,6 +289,8 @@ async def camera_save(request: Request, user: User = Depends(admin_user),
                        "Add one now; you'll come back to this camera afterwards.")
         else:
             problem = "Saved, but archiving stays off: choose which YouTube account to upload to."
+        if cam.upload_only:
+            problem += " Coeus starts recording this camera once it has one."
     db.flush()
     if problem:
         next_url = (f"/youtube/new?next=/cameras/{cam.id}/edit" if not accounts_of(db)
@@ -362,7 +417,19 @@ def recordings(request: Request, user: User = Depends(admin_user), db: Session =
     linked = {c.recording_folder: c for c in db.scalars(select(Camera))
               if c.recording_folder}
     return render(request, "recordings.html", folders=folders, linked=linked, root=root,
+                  space=keep.space(db, settings_of(request)), recording=recorder_states(request),
                   root_rel=ss.get(db, "library.root") or "", accounts=accounts_of(db))
+
+
+def recorder_states(request: Request) -> dict[int, str]:
+    """{camera id: what is wrong, or "" while it records} for cameras that Coeus records."""
+    return {cid: "" if r.ok_since and not r.error else r.error or "starting"
+            for cid, r in rt(request).recorders.recorders.items()}
+
+
+def own_folder(db: Session, folder: str) -> Camera | None:
+    return db.scalar(select(Camera).where(Camera.recording_folder == folder,
+                                          Camera.source == "coeus"))
 
 
 @router.post("/recordings/{folder}/add")
@@ -391,7 +458,8 @@ def recording_days(request: Request, folder: str, user: User = Depends(admin_use
                    db: Session = Depends(get_db, scope="function")):
     request.state.user = user
     root = archive.root_for(db, settings_of(request), folder)
-    if folder not in list_camera_folders(root):
+    cam = own_folder(db, folder)
+    if folder not in list_camera_folders(root) and cam is None:
         raise HTTPException(404)
     days = summarize_days(root, folder,
                           settle_seconds=float(ss.get(db, "archive.settle_minutes")) * 60)
@@ -399,19 +467,29 @@ def recording_days(request: Request, folder: str, user: User = Depends(admin_use
     by_day: dict[str, list[ArchiveJob]] = {}
     for j in jobs:
         by_day.setdefault(j.day, []).append(j)
-    return render(request, "recording_days.html", folder=folder, days=days, jobs=by_day)
+    if cam is not None:  # days whose recordings are gone, but that are on YouTube or queued
+        here = {d.day.isoformat() for d in days}
+        days += [DaySummary(date.fromisoformat(d)) for d in by_day if d not in here]
+        days.sort(key=lambda d: d.day, reverse=True)
+    return render(request, "recording_days.html", folder=folder, days=days, jobs=by_day,
+                  straight=cam is not None and cam.upload_only)
 
 
 @router.post("/recordings/{folder}/{day}/archive")
 def archive_day(request: Request, folder: str, day: str, replan: str = Form(""),
                 user: User = Depends(admin_user), db: Session = Depends(get_db, scope="function")):
     s = settings_of(request)
-    if folder not in list_camera_folders(archive.root_for(db, s, folder)):
+    if folder not in list_camera_folders(archive.root_for(db, s, folder)) \
+            and own_folder(db, folder) is None:
         raise HTTPException(404)
     cam = db.scalar(select(Camera).where(Camera.recording_folder == folder))
     if cam is None or cam.yt_account_id is None:
         flash(request, f"Choose a YouTube account for “{folder}” first", "error")
         return redirect("/recordings")
+    if cam.upload_only:
+        _bg(keep.cycle, s)
+        flash(request, "This camera is uploaded in parts by itself, soon after each part ends.")
+        return redirect("/jobs")
     try:
         d = date.fromisoformat(day)
         if d >= rt(request).now_local().date():
@@ -426,6 +504,43 @@ def archive_day(request: Request, folder: str, day: str, replan: str = Form(""),
     return redirect("/jobs")
 
 
+def _queue_state(jobs: list[ArchiveJob]) -> str:
+    """Changes whenever a row of the queue would look different, progress aside."""
+    seen = "|".join(f"{j.id},{j.status},{j.failures},{j.confirmed},{j.cleaned},{j.error}"
+                    for j in jobs)
+    return hashlib.sha256(seen.encode()).hexdigest()[:16]
+
+
+@router.get("/api/jobs")
+def jobs_progress(user: User = Depends(admin_user),
+                  db: Session = Depends(get_db, scope="function")):
+    """Asked every few seconds by an open queue page."""
+    jobs = db.scalars(select(ArchiveJob).order_by(ArchiveJob.day.desc(), ArchiveJob.camera_folder,
+                                                  ArchiveJob.part).limit(300)).all()
+    return {"state": _queue_state(jobs), "progress": dict(archive.PROGRESS)}
+
+
+@router.post("/jobs/retry-failed")
+def jobs_retry(request: Request, user: User = Depends(admin_user),
+               db: Session = Depends(get_db, scope="function")):
+    again = [j for j in db.scalars(select(ArchiveJob).where(
+        ArchiveJob.status.in_(("failed", "pending", "merged"))))
+        if j.status == "failed" or j.failures]
+    for job in again:
+        _again(job)
+    db.commit()
+    if again:
+        _bg(archive.run_worker, settings_of(request))
+    flash(request, f"Trying {len(again)} again." if again else "Nothing has failed.")
+    return redirect("/jobs")
+
+
+def _again(job: ArchiveJob) -> None:
+    joined = job.output_path and Path(job.output_path).exists()
+    job.status = "merged" if joined else "pending"
+    job.error, job.failures, job.yt_failures, job.next_try_at = "", 0, 0, None
+
+
 @router.get("/jobs")
 def jobs_page(request: Request, user: User = Depends(admin_user), db: Session = Depends(get_db, scope="function")):
     request.state.user = user
@@ -434,6 +549,8 @@ def jobs_page(request: Request, user: User = Depends(admin_user), db: Session = 
     accounts = accounts_of(db)
     public = {f for f in {j.camera_folder for j in jobs} if archive.is_public(db, f)}
     return render(request, "jobs.html", jobs=jobs, accounts=accounts, public=public,
+                  progress=dict(archive.PROGRESS), state=_queue_state(jobs),
+                  tries=archive.max_tries(db),
                   quotas={a.id: archive.quota_state(db, a) for a in accounts})
 
 
@@ -441,10 +558,8 @@ def jobs_page(request: Request, user: User = Depends(admin_user), db: Session = 
 def job_retry(request: Request, job_id: int, user: User = Depends(admin_user),
               db: Session = Depends(get_db, scope="function")):
     job = db.get(ArchiveJob, job_id)
-    if job and job.status in ("failed", "cancelled", "merged"):
-        merged_ok = job.output_path and Path(job.output_path).exists()
-        job.status = "merged" if merged_ok else "pending"
-        job.error, job.failures, job.next_try_at = "", 0, None
+    if job and job.status in ("failed", "cancelled", "merged", "pending"):
+        _again(job)
         db.commit()
         _bg(archive.run_worker, settings_of(request))
     return redirect("/jobs")
@@ -729,8 +844,16 @@ EDITABLE = {
     "llm.max_calls_per_hour": int,
     "ha.url": str, "mail.host": str, "mail.port": int, "mail.security": str, "mail.user": str,
     "mail.from": str, "mail.to": str, "events.retention_days": int, "live.max_cameras": int,
-    "recorder.keep_days": int,
+    "recorder.keep_days": int, "recorder.delete_rule": str, "recorder.upload_hours": int,
+    "recorder.max_gb": float, "archive.max_tries": int, "archive.retry_minutes": int,
+    "archive.retry_longer": bool, "archive.after_tries": str, "names.prefix": str,
+    "names.date_format": str, "names.pattern": str, "updates.check": bool,
 }
+CHOICES = {"recorder.delete_rule": ("uploaded", "age", "never"),
+           "recorder.upload_hours": keep.UPLOAD_HOURS, "archive.after_tries": ("keep", "stop"),
+           "archive.keep_merged": ("delete", "keep")}
+LIMITS = {"recorder.keep_days": (1, 3650), "recorder.max_gb": (1, 100_000),
+          "archive.max_tries": (1, 20), "archive.retry_minutes": (1, 24 * 60)}
 SECRET_FIELDS = ("ha.token", "mail.password")
 
 
@@ -749,7 +872,8 @@ def settings_page(request: Request, user: User = Depends(admin_user),
         conf["key_shown"] = ss.mask(conf.pop("api_key", ""))
     return render(request, "settings.html", v=values, masked=masked, ai=ai, provider=provider,
                   tz=settings_of(request).timezone, accounts=accounts_of(db),
-                  library_path=lib_root(request, db))
+                  version=version(), newer=updates.newer(db), hours=keep.UPLOAD_HOURS,
+                  date_choices=date_choices(request), library_path=lib_root(request, db))
 
 
 def _save_ai(db: Session, form) -> None:
@@ -792,10 +916,21 @@ async def settings_save(request: Request, user: User = Depends(admin_user),
             continue
         raw = str(form.get(field)).strip()
         try:
-            ss.set_(db, key, typ(raw) if raw != "" or typ is str else ss.DEFAULTS[key])
+            value = typ(raw) if raw != "" or typ is str else ss.DEFAULTS[key]
+            if key in CHOICES and value not in CHOICES[key]:
+                raise ValueError(key)
+            if key in LIMITS:
+                value = min(max(value, LIMITS[key][0]), LIMITS[key][1])
+            ss.set_(db, key, value)
         except ValueError:
+            db.rollback()
             flash(request, f"Invalid value for {key}", "error")
             return redirect("/settings")
+    wrong = names.problem(names.style_of(None, name_defaults(db)))
+    if wrong:
+        db.rollback()
+        flash(request, f"The video title can't be used. {wrong}", "error")
+        return redirect("/settings#names")
     _save_ai(db, form)
     for key in SECRET_FIELDS:
         field = key.replace(".", "__")
