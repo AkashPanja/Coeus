@@ -143,3 +143,8 @@ The sample recordings are drawn, so you can try everything without a camera.
 FastAPI, SQLite, OpenCV and ffmpeg. The models for faces (YuNet, SFace) and people (NanoDet) come
 from the OpenCV Zoo. [hls.js](coeus/web/static/vendor/hls.LICENSE) plays live video and
 [Archivo](coeus/web/static/fonts/archivo.LICENSE) is the typeface.
+
+## Licence
+
+Coeus is free to use, change and share under the [MIT licence](LICENSE). The few parts made by
+others keep their own licence, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
