@@ -41,12 +41,12 @@ class FakePopen:
     def __init__(self, cmd, **k):
         self.pid = 1; self.rc = None; out = str(cmd[-1]); LOG.append("popen " + " ".join(map(str, cmd))[:120])
         if out.endswith(".m3u8"):
-            self.dir, self.t0 = os.path.dirname(out), time.time()
+            self.dir, self.t0 = os.path.dirname(out), time.time(); self.c = next((i for i in range(4) if f"cam{i}" in " ".join(map(str, cmd))), 0)
             asyncio.get_event_loop().create_task(self.feed())
     async def feed(self):
         n = 0
         while self.rc is None and os.path.isdir(self.dir):
-            shutil.copyfile(f"/media0/live/s{n%20:05d}.ts", f"{self.dir}/s{n:05d}.ts"); n += 1
+            shutil.copyfile(f"/media0/live{self.c}/s{n%20:05d}.ts", f"{self.dir}/s{n:05d}.ts"); n += 1
             lo = max(0, n - 8)
             L = ["#EXTM3U", "#EXT-X-VERSION:6", "#EXT-X-TARGETDURATION:1", f"#EXT-X-MEDIA-SEQUENCE:{lo}"]
             for i in range(lo, n):
@@ -182,3 +182,7 @@ async def handle(method, url, headers, body):
         if not out["s"]: out["s"] = 500; out["b"] = [repr(e).encode()]
     finally: done.set()
     return out["s"], out["h"], b"".join(out["b"])
+
+def empty():
+    from coeus.config import get_settings
+    os.makedirs("/data2", exist_ok=True); os.environ["COEUS_DATA_DIR"] = "/data2"; get_settings.cache_clear(); start()
